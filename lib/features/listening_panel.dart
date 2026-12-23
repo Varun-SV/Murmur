@@ -116,9 +116,13 @@ class ListeningPanel extends ConsumerWidget {
       _ when transfer != null => 'Keep Murmur open until setup finishes.',
       PipelineError(:final message) => message,
       PipelineRecording(:final warning) when warning != null => warning,
+      PipelineRecording(:final feedback) when feedback != null => feedback,
+      PipelineRecording(busy: true) =>
+        'Processing the last phrase on this device.',
       PipelineRecording(:final unavailable) when unavailable.isNotEmpty =>
         'Listening without ${unavailable.join(', ')}. Check Settings.',
-      PipelineRecording() => 'Checking for reminders every 30 seconds.',
+      PipelineRecording() =>
+        'Speak now. Pause briefly to transcribe your reminder.',
       PipelineStarting() => 'Loading the speech model on this device.',
       PipelineStopping() => 'Releasing the microphone.',
       _ when setup && includeVad =>
@@ -140,7 +144,7 @@ class ListeningPanel extends ConsumerWidget {
         ),
       ),
       child: CustomPaint(
-        painter: transfer == null ? const _Waves() : null,
+        painter: transfer == null && !recording ? const _Waves() : null,
         child: Padding(
           padding: const EdgeInsets.all(22),
           child: Column(
@@ -180,7 +184,8 @@ class ListeningPanel extends ConsumerWidget {
                   height: 1.4,
                 ),
               ),
-              const SizedBox(height: 22),
+              if (recording) ...[const SizedBox(height: 16), const _MicLevel()],
+              const SizedBox(height: 18),
               if (transfer != null)
                 ModelProgress(transfer, color: mint)
               else
@@ -234,6 +239,21 @@ class ListeningPanel extends ConsumerWidget {
                             : 'Start listening',
                       ),
                     ),
+                    if (recording)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: mint,
+                          disabledForegroundColor: const Color(0xff9bb7ac),
+                        ),
+                        onPressed:
+                            state.busy
+                                ? null
+                                : () => ref
+                                    .read(pipelineProvider.notifier)
+                                    .processWindow(manual: true),
+                        icon: const Icon(Icons.graphic_eq_rounded, size: 19),
+                        label: const Text('Transcribe now'),
+                      ),
                     if (setup)
                       TextButton.icon(
                         style: TextButton.styleFrom(foregroundColor: mint),
@@ -269,6 +289,34 @@ class ListeningPanel extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MicLevel extends ConsumerWidget {
+  const _MicLevel();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final level = ref.watch(micLevelProvider);
+    return Row(
+      children: [
+        const Text(
+          'Mic level',
+          style: TextStyle(color: Color(0xffd9ebe3), fontSize: 13),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: LinearProgressIndicator(
+            semanticsLabel: 'Microphone input level',
+            value: level,
+            minHeight: 6,
+            borderRadius: BorderRadius.circular(4),
+            color: const Color(0xffb4f2cf),
+            backgroundColor: const Color(0x33b4f2cf),
+          ),
+        ),
+      ],
     );
   }
 }

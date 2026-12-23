@@ -21,6 +21,19 @@ class ModelDownloadTest {
         assertEquals(1, directory.root.listFiles()!!.size)
     }
 
+    @Test fun credentialsAreRestrictedToTheExactGemmaAsset() {
+        val catalog = ModelDownload.catalog
+        assertEquals(setOf("whisper", "vad", "speaker", "gemma"), catalog.keys)
+        for ((id, asset) in catalog) {
+            assertTrue(asset.url.startsWith("https://"))
+            assertTrue(asset.sha256.matches(Regex("[0-9a-f]{64}")))
+            assertNull(ModelDownload.authorization(asset.url, null))
+            val header = ModelDownload.authorization(asset.url, "read")
+            if (id == "gemma") assertEquals("Bearer read", header) else assertNull(header)
+        }
+        assertNull(ModelDownload.authorization("https://example.com/weights", "read"))
+    }
+
     @Test fun wrongHashTruncationAndExcessPreserveExistingFile() {
         val target = directory.newFile("model")
         target.writeText("old")

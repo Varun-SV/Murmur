@@ -6,6 +6,7 @@ import 'package:logging/logging.dart';
 
 import 'package:murmur/core/audio/audio_capture_service.dart';
 import 'package:murmur/core/audio/ring_buffer.dart';
+import 'package:murmur/core/audio/speech_window.dart';
 import 'package:murmur/core/nlp/rule_engine.dart';
 import 'package:murmur/core/nlp/time_parser.dart';
 import 'package:murmur/core/result.dart';
@@ -46,10 +47,12 @@ class PipelineRecording extends PipelineState {
     this.busy = false,
     this.unavailable = const [],
     this.warning,
+    this.feedback,
   });
   final bool busy;
   final List<String> unavailable;
   final String? warning;
+  final String? feedback;
 }
 
 class PipelineError extends PipelineState {
@@ -59,6 +62,7 @@ class PipelineError extends PipelineState {
 
 final audioCaptureProvider = Provider((ref) => AudioCaptureService());
 final whisperServiceProvider = Provider((ref) => WhisperService());
+final micLevelProvider = StateProvider<double>((ref) => 0);
 final pipelineProvider = NotifierProvider<PipelineNotifier, PipelineState>(
   PipelineNotifier.new,
 );
@@ -67,6 +71,10 @@ class PipelineNotifier extends Notifier<PipelineState> {
   late AudioCaptureService _audio;
   late WhisperService _speech;
   final _ring = RingBuffer();
+  final _window = SpeechWindow();
+  int _ticksWithoutAudio = 0;
+  int _processingSeconds = 0;
+  bool _receivedAudio = false;
   final _rules = RuleEngine();
   final _speakers = SpeakerRegistry();
   final _unavailable = <String>{};
@@ -140,7 +148,14 @@ class PipelineNotifier extends Notifier<PipelineState> {
 
       // Subscribe before requesting permission or opening the microphone.
       _subscription = _audio.pcmStream.listen(
-        _ring.write,
+        (bytes) {
+          if (!_current(session) || bytes.isEmpty || bytes.length.isOdd) return;
+          _receivedAudio = true;
+          _ring.write(bytes);
+          _window.add(bytes);
+          ref.read(micLevelProvider.notifier).state = _window.level;
+          if (_window.ready) unawaited(processWindow());
+        },
         onError: (Object error) {
           if (_current(session)) {
             unawaited(_stop('Microphone interrupted. Try starting again.'));
@@ -154,10 +169,49 @@ class PipelineNotifier extends Notifier<PipelineState> {
       if (!_current(session)) return;
       if (started case Err(:final message)) return _stop(message);
       state = PipelineRecording(unavailable: _unavailable.toList());
-      _timer = Timer.periodic(
-        const Duration(seconds: 30),
-        (_) => processWindow(),
-      );
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!_current(session)) return;
+        _ticksWithoutAudio = _receivedAudio ? 0 : _ticksWithoutAudio + 1;
+        _receivedAudio = false;
+        if (_ticksWithoutAudio >= 4) {
+          unawaited(
+            _stop(
+              'No audio arrived. Check Android microphone access and close other recording apps.',
+            ),
+          );
+          return;
+        }
+        final current = state;
+        if (current is! PipelineRecording) return;
+        if (current.busy) {
+          _processingSeconds++;
+          if (_processingSeconds % 10 == 0) {
+            state = PipelineRecording(
+              busy: true,
+              unavailable: current.unavailable,
+              feedback:
+                  'Still processing on this device ($_processingSeconds s). Keep listening to receive the result.',
+            );
+          }
+          return;
+        }
+        if (_window.flatSamples >= 4 * SpeechWindow.rate) {
+          if (current.feedback == null) {
+            state = PipelineRecording(
+              unavailable: current.unavailable,
+              feedback: _silentMic,
+              warning: current.warning,
+            );
+          }
+        } else if (current.feedback == _silentMic) {
+          state = PipelineRecording(
+            unavailable: current.unavailable,
+            warning: current.warning,
+          );
+        }
+        // A pause may have arrived while the previous inference was busy.
+        if (_window.ready) unawaited(processWindow());
+      });
     } catch (error) {
       _log.warning('Startup failed (${error.runtimeType})');
       if (_current(session)) {
@@ -168,17 +222,42 @@ class PipelineNotifier extends Notifier<PipelineState> {
     }
   }
 
-  Future<void> processWindow() async {
+  static const _silentMic =
+      'The microphone is sending silence. Check Android mic access or disconnect a headset.';
+
+  Future<void> processWindow({bool manual = false}) async {
     final current = state;
-    if (current is! PipelineRecording || current.busy || _ring.isEmpty) return;
+    if (current is! PipelineRecording || current.busy) return;
+    if (_ring.isEmpty) {
+      if (manual) {
+        state = PipelineRecording(
+          unavailable: current.unavailable,
+          feedback: 'Waiting for audio. Speak after the mic level moves.',
+        );
+      }
+      return;
+    }
     final session = _session;
     final timestamp = DateTime.now();
+    final silent =
+        _window.flatSamples >= _ring.count && _ring.count >= SpeechWindow.rate;
+    final clip = _window.finish(_ring.flush());
+    if (silent) {
+      state = PipelineRecording(
+        unavailable: current.unavailable,
+        warning: current.warning,
+        feedback: _silentMic,
+      );
+      return;
+    }
+    _processingSeconds = 0;
     state = PipelineRecording(busy: true, unavailable: current.unavailable);
     String? warning;
+    String? feedback;
     try {
       final result = await _speech.detectAndTranscribe(
-        _ring.flush(),
-        vadThreshold: _threshold,
+        clip,
+        vadThreshold: manual ? 0 : _threshold,
       );
       if (!_current(session)) return;
       switch (result) {
@@ -186,23 +265,41 @@ class PipelineNotifier extends Notifier<PipelineState> {
           warning = message;
         case Ok(:final value):
           if (value != null && value.text.trim().isNotEmpty) {
-            warning = await _onTranscript(value, timestamp, session);
+            final (issue, count) = await _onTranscript(
+              value,
+              timestamp,
+              session,
+            );
+            warning = issue;
+            feedback = switch (count) {
+              0 => 'Speech transcribed. No reminder found.',
+              1 => 'Reminder saved. See Reminders for the time.',
+              _ => '$count reminders saved.',
+            };
+          } else {
+            feedback =
+                !manual &&
+                        _threshold > 0 &&
+                        !_unavailable.contains('Silero VAD')
+                    ? 'No speech recognized. Speak again and tap Transcribe now to skip the silence filter.'
+                    : 'No words recognized. Speak closer to the microphone.';
           }
       }
     } catch (error) {
       _log.warning('Processing failed (${error.runtimeType})');
-      warning = 'Could not process the last 30 seconds.';
+      warning = 'Could not process the last phrase. Try again.';
     } finally {
       if (_current(session)) {
         state = PipelineRecording(
           unavailable: _unavailable.toList(),
           warning: warning,
+          feedback: feedback,
         );
       }
     }
   }
 
-  Future<String?> _onTranscript(
+  Future<(String?, int)> _onTranscript(
     TranscriptResult tr,
     DateTime timestamp,
     int session,
@@ -231,6 +328,7 @@ class PipelineNotifier extends Notifier<PipelineState> {
         );
 
     String? warning;
+    var count = 0;
     for (final match in _rules.matches(tr.text, tr.language)) {
       if (!_current(session)) break;
       var task = match.task;
@@ -266,8 +364,9 @@ class PipelineNotifier extends Notifier<PipelineState> {
       );
       final saved = await ref.read(remindersProvider.notifier).add(reminder);
       if (saved case Err(:final message)) warning = message;
+      if (saved.isOk) count++;
     }
-    return warning;
+    return (warning, count);
   }
 
   Future<void> stopPipeline() => _stop(null);
@@ -291,6 +390,10 @@ class PipelineNotifier extends Notifier<PipelineState> {
     final extractor = _extractor;
     _extractor = null;
     _ring.clear();
+    _window.reset();
+    _receivedAudio = false;
+    _ticksWithoutAudio = 0;
+    if (!_disposed) ref.read(micLevelProvider.notifier).state = 0;
     _speakers.clear();
     String? error;
     if (sub != null) {

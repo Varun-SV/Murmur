@@ -60,6 +60,9 @@ class _Models extends ModelManager {
 
 class _Speech extends WhisperService {
   Completer<Result<TranscriptResult?>>? waiting;
+  TranscriptResult? transcript = sample;
+  double? lastThreshold;
+  int? samples;
   int calls = 0;
   int disposals = 0;
   static const sample = TranscriptResult(
@@ -79,8 +82,9 @@ class _Speech extends WhisperService {
     double vadThreshold = 0.5,
   }) async {
     calls++;
-    expect(pcm.length, 3200);
-    return waiting?.future ?? Future.value(const Ok<TranscriptResult?>(sample));
+    samples = pcm.length;
+    lastThreshold = vadThreshold;
+    return waiting?.future ?? Future.value(Ok<TranscriptResult?>(transcript));
   }
 
   @override
@@ -198,6 +202,7 @@ void main() {
       await pipeline.startPipeline();
       expect(container.read(pipelineProvider), isA<PipelineRecording>());
       await pipeline.processWindow();
+      expect(speech.samples, 3200);
       final now = DateTime.now();
       final tomorrow = DateTime(now.year, now.month, now.day + 1, 9);
       expect(scheduler.alarms, {1: tomorrow});
@@ -254,6 +259,79 @@ void main() {
     },
   );
 
+  test(
+    'a spoken doctor reminder is transcribed on a pause and scheduled for 9 AM tomorrow',
+    () async {
+      speech.transcript = const TranscriptResult(
+        text: 'Remind me to call the doctor tomorrow at 9 a.m.',
+        language: 'en',
+        confidence: 0.94,
+      );
+      await pipeline.startPipeline();
+      final quiet = Uint8List(6400);
+      final voice = Int16List(3200)..fillRange(0, 3200, 1800);
+      for (var i = 0; i < 30; i++) {
+        audio.chunks.add(quiet);
+      }
+      for (var i = 0; i < 17; i++) {
+        audio.chunks.add(voice.buffer.asUint8List());
+      }
+      expect(container.read(micLevelProvider), greaterThan(0));
+      for (var i = 0; i < 5; i++) {
+        audio.chunks.add(quiet);
+      }
+      expect(speech.calls, 0);
+      audio.chunks.add(quiet);
+      await Future<void>.delayed(Duration.zero);
+      expect(speech.calls, 1);
+      expect(speech.samples, inInclusiveRange(60000, 70000));
+      expect(
+        container.read(transcriptProvider).single.text,
+        speech.transcript!.text,
+      );
+      final saved = db.rows.single;
+      expect(saved.task, 'call the doctor');
+      final date = saved.createdAt;
+      expect(
+        scheduler.alarms[1],
+        DateTime(date.year, date.month, date.day + 1, 9),
+      );
+      expect(
+        (container.read(pipelineProvider) as PipelineRecording).feedback,
+        contains('saved'),
+      );
+      await pipeline.stopPipeline();
+      expect(container.read(micLevelProvider), 0);
+    },
+  );
+
+  test(
+    'zero input gives feedback without asking Whisper to invent text',
+    () async {
+      await pipeline.startPipeline();
+      for (var i = 0; i < 150; i++) {
+        audio.chunks.add(Uint8List(6400));
+      }
+      expect(speech.calls, 0);
+      expect(
+        (container.read(pipelineProvider) as PipelineRecording).feedback,
+        contains('silence'),
+      );
+    },
+  );
+
+  test('Transcribe now bypasses VAD and reports empty results', () async {
+    await pipeline.startPipeline();
+    speech.transcript = null;
+    await pipeline.processWindow(manual: true);
+    expect(speech.lastThreshold, 0);
+    expect(
+      (container.read(pipelineProvider) as PipelineRecording).feedback,
+      contains('No words'),
+    );
+    expect(db.rows, isEmpty);
+  });
+
   test('a native stop or read failure shuts down listening', () async {
     await pipeline.startPipeline();
     audio.chunks.addError(StateError('Microphone lost'));
@@ -266,6 +344,59 @@ void main() {
     expect(container.read(pipelineProvider), isA<PipelineIdle>());
     expect(audio.stops, 2);
   });
+
+  test('an unresponsive microphone stops with an actionable warning', () async {
+    final stopped = Completer<void>();
+    container.listen(pipelineProvider, (_, value) {
+      if (value is PipelineError && !stopped.isCompleted) stopped.complete();
+    });
+    await pipeline.startPipeline();
+    await stopped.future.timeout(const Duration(seconds: 8));
+    expect(container.read(pipelineProvider), isA<PipelineError>());
+    expect(
+      (container.read(pipelineProvider) as PipelineError).message,
+      contains('No audio'),
+    );
+    expect(audio.chunks.hasListener, isFalse);
+  });
+
+  test(
+    'both optional model downloads save only the returned local paths',
+    () async {
+      await container.read(settingsProvider.future);
+      final ids = <String>[];
+      messenger.setMockMethodCallHandler(models, (call) async {
+        expect(call.method, 'download');
+        ids.add(call.arguments as String);
+        return call.arguments == 'speaker' ? 'ecapa_tdnn.onnx' : 'gemma.task';
+      });
+      final transfers = container.read(modelTransferProvider.notifier);
+      await transfers.install(ModelType.speaker, download: true);
+      await transfers.install(ModelType.gemma, download: true);
+      final saved = container.read(settingsProvider).requireValue;
+      expect(ids, ['speaker', 'gemma']);
+      expect(saved.speakerModelPath, 'ecapa_tdnn.onnx');
+      expect(saved.speakerEncoderEnabled, isTrue);
+      expect(saved.gemmaModelPath, 'gemma.task');
+      expect(saved.llmEnabled, isTrue);
+      expect(audio.chunks.hasListener, isFalse);
+    },
+  );
+
+  test(
+    'dismissing Gemma access does not enable the model or change the path',
+    () async {
+      final previous = await container.read(settingsProvider.future);
+      messenger.setMockMethodCallHandler(models, (call) async => null);
+      await container
+          .read(modelTransferProvider.notifier)
+          .install(ModelType.gemma, download: true);
+      final now = container.read(settingsProvider).requireValue;
+      expect(now.gemmaModelPath, previous.gemmaModelPath);
+      expect(now.llmEnabled, isFalse);
+      expect(container.read(modelTransferProvider), isNull);
+    },
+  );
 
   test(
     'failed scheduling surfaces a warning, snoozing persists the alarm and finishing cancels it',

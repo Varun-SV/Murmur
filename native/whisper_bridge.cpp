@@ -60,6 +60,13 @@ int whisper_bridge_transcribe(
     params.print_timestamps = false;
     params.language         = "auto";
     params.n_threads        = 4; // Sweet spot on arm64 for speed vs battery
+    // Whisper uses 50 encoder positions per second. Keep at least two
+    // seconds of padding and use the full context for long recordings.
+    if (n_samples <= 8 * WHISPER_SAMPLE_RATE) {
+        params.audio_ctx = 512;
+    } else if (n_samples <= 12 * WHISPER_SAMPLE_RATE) {
+        params.audio_ctx = 768;
+    }
 
     int rc = whisper_full(ctx->wctx, params, pcm_f32, n_samples);
     if (rc != 0) {

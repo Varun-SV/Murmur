@@ -11,6 +11,11 @@ set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_SERVER   OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS      OFF CACHE BOOL "" FORCE) # Build whisper as static
 
+# The unoptimized CPU kernels are too slow for interactive speech testing.
+# Keep debug symbols for the app and optimize the inference libraries.
+if(ANDROID)
+    add_compile_options(-O3)
+endif()
 add_subdirectory(whisper_cpp)
 
 # ── Our bridge shared library ──────────────────────────────────────────────

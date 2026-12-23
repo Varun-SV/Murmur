@@ -8,12 +8,12 @@ import 'package:murmur/core/result.dart';
 enum ModelType {
   whisper('Whisper', '148 MB'),
   vad('Silero VAD', '2.3 MB'),
-  speaker('Speaker labels', null),
-  gemma('Gemma', null);
+  speaker('Speaker labels', '42 MB'),
+  gemma('Gemma', '555 MB');
 
   const ModelType(this.label, this.downloadSize);
   final String label;
-  final String? downloadSize;
+  final String downloadSize;
 }
 
 final modelManagerProvider = Provider((ref) => ModelManager());
@@ -25,9 +25,6 @@ class ModelManager {
     ModelType model,
     void Function(int) onProgress,
   ) async {
-    if (model.downloadSize == null) {
-      return const Err('This model requires a local file.');
-    }
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'progress') onProgress(call.arguments as int);
     });

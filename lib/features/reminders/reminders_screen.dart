@@ -44,7 +44,7 @@ class RemindersScreen extends ConsumerWidget {
                       (ctx) => AlertDialog(
                         title: const Text('On this device'),
                         content: const Text(
-                          'Listening continues in the background until you stop it. Use the app or the Android notification to stop.\n\nAudio stays in memory. Recent transcripts are temporary. Reminders are saved on this phone.\n\nMurmur connects to GitHub only when you choose to download models. Speech processing works offline.',
+                          'Listening continues in the background until you stop it. Use the app or the Android notification to stop.\n\nAudio stays in memory. Recent transcripts are temporary. Reminders are saved on this phone.\n\nMurmur contacts GitHub or Hugging Face only for downloads you request. Speech processing works offline.',
                         ),
                         actions: [
                           TextButton(

@@ -17,7 +17,7 @@ class ModelChannel(private val activity: MainActivity, messenger: BinaryMessenge
         const val PICK_MODEL = 82
         private val files = mapOf(
             "whisper" to "whisper.bin", "vad" to "silero_vad.onnx",
-            "speaker" to "ecapa_tdnn.onnx", "gemma" to "gemma.bin"
+            "speaker" to "ecapa_tdnn.onnx", "gemma" to "gemma.task"
         )
     }
 
@@ -25,6 +25,7 @@ class ModelChannel(private val activity: MainActivity, messenger: BinaryMessenge
     private val channel = MethodChannel(messenger, "com.murmur.models")
     private var pending: Pair<String, MethodChannel.Result>? = null
     private var download: ModelDownload? = null
+    private var accessDialog: android.app.AlertDialog? = null
     val downloading: Boolean get() = download != null
     private val worker = Executors.newSingleThreadScheduledExecutor()
     private var gemma: LlmInference? = null
@@ -93,16 +94,34 @@ class ModelChannel(private val activity: MainActivity, messenger: BinaryMessenge
         }
         val task = ModelDownload(asset)
         download = task
+        if (id == "gemma") {
+            accessDialog = requestGemmaAccess(activity) { token ->
+                accessDialog = null
+                if (detached) return@requestGemmaAccess
+                if (token == null) {
+                    download = null
+                    result.success(null)
+                } else {
+                    runDownload(task, name, token, result)
+                }
+            }
+        } else runDownload(task, name, null, result)
+    }
+
+    private fun runDownload(task: ModelDownload, name: String, token: String?, result: MethodChannel.Result) {
         worker.execute {
             val target = File(context.filesDir, "models/$name")
             var installed = false
             val error = try {
-                installed = task.download(target) { percent ->
+                if (name == files["gemma"]) unload()
+                installed = task.download(target, token) { percent ->
                     activity.runOnUiThread {
                         if (!detached && !task.cancelled) channel.invokeMethod("progress", percent)
                     }
                 }
                 null
+            } catch (_: ModelDownload.AccessDenied) {
+                "Gemma access denied. Accept the license and use a read token for the same Hugging Face account."
             } catch (_: ModelDownload.InvalidModel) {
                 "File verification failed. Please try again."
             } catch (_: ModelDownload.StorageFull) {
@@ -192,6 +211,8 @@ class ModelChannel(private val activity: MainActivity, messenger: BinaryMessenge
 
     fun detach() {
         detached = true
+        accessDialog?.dismiss()
+        accessDialog = null
         download?.cancel()
         channel.setMethodCallHandler(null)
         pending = null

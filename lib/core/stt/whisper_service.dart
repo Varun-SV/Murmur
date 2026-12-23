@@ -170,6 +170,15 @@ Future<void> _worker((String, SendPort, RootIsolateToken?) args) async {
 class WhisperService {
   SendPort? _workerPort;
   Future<dynamic>? _exit;
+  final _pending = <ReceivePort>{};
+
+  void _disconnect() {
+    _workerPort = null;
+    for (final reply in _pending) {
+      reply.close();
+    }
+    _pending.clear();
+  }
 
   Future<Result<void>> initialize(String modelPath) async {
     if (_workerPort != null) return const Ok(null);
@@ -182,7 +191,13 @@ class WhisperService {
         onExit: exit.sendPort,
         debugName: 'Murmur speech',
       );
-      _exit = exit.first;
+      final stopped = exit.first;
+      _exit = stopped;
+      unawaited(
+        stopped.then((_) {
+          if (_exit == stopped) _disconnect();
+        }),
+      );
       final response = await ready.first.timeout(
         const Duration(seconds: 60),
         onTimeout: () => null,
@@ -209,14 +224,22 @@ class WhisperService {
     final port = _workerPort;
     if (port == null) return const Err('Whisper is not initialized.');
     final response = ReceivePort();
+    _pending.add(response);
     try {
       port.send((operation, data, threshold, response.sendPort));
-      final value = await response.first.timeout(const Duration(seconds: 90));
+      // Inference can outlive a fixed deadline on a busy phone. Keep its
+      // reply port open until completion, Stop or worker exit. This also
+      // prevents new clips from queuing behind an unfinished native call.
+      final value =
+          operation == _Operation.transcribe
+              ? await response.first
+              : await response.first.timeout(const Duration(seconds: 90));
       if (value is String) return Err(value);
       return Ok(value as T);
     } catch (error) {
-      return Err('The speech worker did not respond.', cause: error);
+      return Err('The speech worker stopped. Restart listening.', cause: error);
     } finally {
+      _pending.remove(response);
       response.close();
     }
   }
@@ -242,7 +265,7 @@ class WhisperService {
 
   Future<void> dispose() async {
     _workerPort?.send(null);
-    _workerPort = null;
+    _disconnect();
     final exit = _exit;
     _exit = null;
     // Native inference cannot be interrupted safely. The worker still consumes

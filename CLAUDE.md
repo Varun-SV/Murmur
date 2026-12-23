@@ -22,7 +22,7 @@ These rules cannot be relaxed for any reason, including testing or convenience:
 Mic (AudioRecord)
   → PCM frames via EventChannel
   → RingBuffer (30s, RAM only)
-  → [flush every 30s] → VAD check
+  → [pause, long phrase or 30s fallback] → VAD check (manual bypass)
       ├─ silent  → discard, loop
       └─ speech  → Whisper (Dart Isolate)
                      → transcript + language code
@@ -117,7 +117,7 @@ Models live outside the repo. See developer setup below.
 | STT | whisper.cpp (git submodule) + custom Dart FFI | v1.8.4 |
 | FFI bindings | ffigen | ^9.x |
 | VAD | Silero VAD via flutter_onnxruntime | ^1.x |
-| Speaker encoder | ECAPA-TDNN (INT8 ONNX) via flutter_onnxruntime | ^1.x |
+| Speaker encoder | ECAPA-TDNN (waveform or filterbank ONNX) via flutter_onnxruntime | ^1.x |
 | LLM extraction | com.google.mediapipe:tasks-genai (Android) | 0.10.27 |
 | Database | sqflite | ^2.3.x |
 | Notifications | flutter_local_notifications | ^17.x |
@@ -312,8 +312,11 @@ cd android && ./gradlew :app:testDebugUnitTest
 
 Tap **Download models** before starting, or use **Import Whisper** with a local file.
 The Android Internet permission is for user-initiated model downloads only.
-ModelDownload.kt pins GitHub release files by name, length and SHA-256. Keep those
-assets available across future releases. Never send speech, prompts or metadata
+ModelDownload.kt pins GitHub and Hugging Face files by URL, length and SHA-256.
+Keep those assets available across future releases. Settings downloads the speaker
+encoder directly. Gemma needs the user's Hugging Face access and a read token.
+Keep that credential in the native download flow only. Never persist, log or forward
+it to a redirect. Never send speech, prompts or metadata
 from listening sessions. See README.md for individual and offline setup.
 
 ### iOS (requires macOS with Xcode ≥ 15)
@@ -367,5 +370,5 @@ flutter run -d <ios-device-udid>
 |---|---|---|
 | 1 | Mic → ring buffer → Whisper → in-memory transcript | Android implementation |
 | 2 | VAD + rule engine + SQLite + notifications + UI | Android implementation |
-| 3 | Optional Gemma and speaker labels | Needs compatible model and device validation |
+| 3 | Optional Gemma and speaker labels | In-app setup available. Verify Gemma with authorized model access on device. |
 | 4 | iOS port | Incomplete, requires macOS and Xcode |

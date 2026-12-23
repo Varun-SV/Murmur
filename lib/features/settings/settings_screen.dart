@@ -36,7 +36,7 @@ class SettingsScreen extends ConsumerWidget {
                   Text(
                     active
                         ? 'Stop listening to change models.'
-                        : 'Download from GitHub or import your own files. Models stay on this phone and work offline.',
+                        : 'Download from GitHub or Hugging Face, or import your own files. Models work offline.',
                     style: text.bodyLarge,
                   ),
                   for (final model in ModelType.values) ...[
@@ -91,9 +91,10 @@ class _ModelTile extends ConsumerWidget {
       ModelType.whisper =>
         'Transcribe speech with multilingual Whisper Base. Required for listening.',
       ModelType.vad => 'Skip silent audio before running Whisper.',
-      ModelType.speaker => 'Import an ECAPA-TDNN ONNX model to label speakers.',
+      ModelType.speaker =>
+        'Label speakers with ECAPA-TDNN. Labels reset when you stop listening.',
       ModelType.gemma =>
-        'Import a MediaPipe model to refine tasks. Works best on high-memory phones.',
+        'Refine tasks with Gemma 3 1B. Requires Hugging Face access and extra memory.',
     };
     final text = Theme.of(context).textTheme;
     return Card.outlined(
@@ -161,22 +162,21 @@ class _ModelTile extends ConsumerWidget {
             else
               Wrap(
                 children: [
-                  if (model.downloadSize != null)
-                    FilledButton.tonalIcon(
-                      icon: const Icon(Icons.download_rounded),
-                      onPressed:
-                          enabled
-                              ? () => installModel(
-                                context,
-                                ref,
-                                model,
-                                download: true,
-                              )
-                              : null,
-                      label: Text(
-                        '${path.isEmpty ? 'Download' : 'Redownload'} · ${model.downloadSize}',
-                      ),
+                  FilledButton.tonalIcon(
+                    icon: const Icon(Icons.download_rounded),
+                    onPressed:
+                        enabled
+                            ? () => installModel(
+                              context,
+                              ref,
+                              model,
+                              download: true,
+                            )
+                            : null,
+                    label: Text(
+                      '${path.isEmpty ? 'Download' : 'Redownload'} · ${model.downloadSize}',
                     ),
+                  ),
                   TextButton.icon(
                     icon: const Icon(Icons.folder_open_rounded),
                     onPressed:
