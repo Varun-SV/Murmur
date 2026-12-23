@@ -26,6 +26,42 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+Hindi Whisper (ggml-hindi-small-q5_1.bin) and Malayalam Whisper
+(ggml-malayalam-medium-q5_0.bin) are derived from OpenAI Whisper.
+The base model's MIT notice above also applies. GGML conversion and
+quantization by AJtech. The two files are distributed unchanged.
+https://huggingface.co/alexthe4566/indic-whisper-ggml/tree/79fb5eabc61418cb4d33d8fd826750b1285fdccd
+
+Hindi fine-tuning by Vasista Sai Lodagala, Speech Lab, IIT Madras.
+Compute funded by Bhashini, Ministry of Electronics and Information
+Technology, Government of India. Apache License 2.0 reproduced below.
+https://huggingface.co/vasista22/whisper-hindi-small/tree/fb4a24afc20c42906deed31c3689e4be31da41fe
+
+Malayalam IndicWhisper by AI4Bharat, supported by the EkStep Foundation.
+https://github.com/AI4Bharat/vistaar
+
+MIT License
+
+Copyright (c) 2023 AI4Bhārat
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 whisper.cpp
 https://github.com/ggml-org/whisper.cpp/blob/afa2ea544fb4b0448916b4a31ecd33c8685bd482/LICENSE
 
@@ -93,7 +129,7 @@ Mirror: https://huggingface.co/nikhil2024/gemma3-1b-it-litert-mirror
 Revision: bad50bc8328170cf6f30336d33a4efe2d6f03eb4
 SHA-256: e3d981c01aeaaac69a84ffa0d4be13281b3176731063f1bea1c9fe6887bd9dee
 
-The following license applies to the ECAPA-TDNN model.
+The following license applies to the ECAPA-TDNN and Hindi Whisper models.
 
                                  Apache License
                            Version 2.0, January 2004

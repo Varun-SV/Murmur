@@ -172,6 +172,7 @@ typedef struct WhisperContext WhisperContext;
 
 WhisperContext* whisper_bridge_init(const char* model_path);
 void whisper_bridge_free(WhisperContext* ctx);
+int whisper_bridge_set_language(WhisperContext* ctx, const char* language, int language_pack);
 
 int whisper_bridge_transcribe(
   WhisperContext* ctx,

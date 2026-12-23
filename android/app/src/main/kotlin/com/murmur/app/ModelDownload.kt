@@ -13,10 +13,20 @@ internal class ModelDownload(private val asset: Asset) {
 
     companion object {
         private const val RELEASE = "https://github.com/Varun-SV/Murmur/releases/download/v0.2.0/"
+        private const val INDIC = "https://huggingface.co/alexthe4566/indic-whisper-ggml/resolve/" +
+            "79fb5eabc61418cb4d33d8fd826750b1285fdccd/"
         val catalog = mapOf(
             "whisper" to Asset(
                 RELEASE + "ggml-base.bin", 147951465,
                 "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+            ),
+            "whisperHindi" to Asset(
+                INDIC + "ggml-hindi-small-q5_1.bin?download=true",
+                190085487, "6813fed7ffa6c3fa14490c1f1788d2d8b6e3b7badf59a2f75fb4c5c21cf00f3f"
+            ),
+            "whisperMalayalam" to Asset(
+                INDIC + "ggml-malayalam-medium-q5_0.bin?download=true",
+                539212467, "1a1ba89f8354ac0359ddc841c39b5cb51f2e246e02d718aa8c5707e98fe81394"
             ),
             "vad" to Asset(
                 RELEASE + "silero_vad.onnx", 2327524,

@@ -59,7 +59,8 @@ class _Audio extends AudioCaptureService {
 
 class _Models extends ModelManager {
   @override
-  Future<bool> available(String path) async => path == 'whisper.bin';
+  Future<bool> available(String path) async =>
+      const {'whisper.bin', 'whisper-hi.bin', 'whisper-ml.bin'}.contains(path);
 
   @override
   Future<Result<String?>> importModel(ModelType model) async =>
@@ -83,7 +84,20 @@ class _Speech extends WhisperService {
   );
 
   @override
-  Future<Result<void>> initialize(String modelPath) async => const Ok(null);
+  Future<Result<void>> initialize(
+    String modelPath, {
+    String language = 'auto',
+    bool languagePack = false,
+  }) async {
+    isPack = languagePack;
+    initializedLanguage = language;
+    initializedModel = modelPath;
+    return const Ok(null);
+  }
+
+  String? initializedLanguage;
+  String? initializedModel;
+  bool isPack = false;
   @override
   Future<Result<void>> initVad(String path) async => const Err('No model');
   @override
@@ -206,6 +220,166 @@ void main() {
     await pipeline.stopPipeline();
     container.dispose();
     await audio.chunks.close();
+  });
+
+  test(
+    'language selection survives restart and keeps the original script',
+    () async {
+      for (final entry
+          in {
+            'hi': 'यह हिन्दी में एक वाक्य है।',
+            'ml': 'ഇത് മലയാളത്തിലുള്ള ഒരു വാക്യമാണ്.',
+          }.entries) {
+        await container.read(settingsProvider.future);
+        await container
+            .read(settingsProvider.notifier)
+            .setSpeechLanguage(entry.key);
+        container.invalidate(settingsProvider);
+        speech.transcript = TranscriptResult(
+          text: entry.value,
+          language: entry.key,
+          confidence: 0.9,
+        );
+        await pipeline.startPipeline();
+        expect(speech.initializedLanguage, entry.key);
+        await pipeline.processWindow(manual: true);
+        final line = container.read(transcriptProvider).first;
+        expect(line.language, entry.key);
+        expect(line.text, entry.value);
+        await pipeline.stopPipeline();
+      }
+    },
+  );
+
+  test('an unknown saved language falls back to detection', () async {
+    SharedPreferences.setMockInitialValues({
+      'model_path': 'whisper.bin',
+      'speech_language': 'not-valid',
+    });
+    await pipeline.startPipeline();
+    expect(speech.initializedLanguage, 'auto');
+    expect(speech.initializedModel, 'whisper.bin');
+  });
+
+  test(
+    'downloads activate only for the matching language and preserve Base',
+    () async {
+      await container.read(settingsProvider.future);
+      messenger.setMockMethodCallHandler(
+        models,
+        (call) async => switch (call.arguments) {
+          'whisperHindi' => 'whisper-hi.bin',
+          'whisperMalayalam' => 'whisper-ml.bin',
+          _ => throw StateError('Unexpected download'),
+        },
+      );
+      final settings = container.read(settingsProvider.notifier);
+      for (final pack in [ModelType.whisperHindi, ModelType.whisperMalayalam]) {
+        await settings.setSpeechLanguage(pack.language!);
+        await container
+            .read(modelTransferProvider.notifier)
+            .install(pack, download: true);
+        expect(
+          container.read(settingsProvider).requireValue.activeWhisper,
+          pack,
+        );
+        await settings.setEnabled(pack, false);
+        expect(
+          container.read(settingsProvider).requireValue.activeWhisperPath,
+          'whisper.bin',
+        );
+        await settings.setEnabled(pack, true);
+      }
+      container.invalidate(settingsProvider);
+      await container.read(settingsProvider.future);
+      for (final code in ['ml', 'en', 'hi', 'auto', 'ml']) {
+        await container.read(settingsProvider.notifier).setSpeechLanguage(code);
+        final specialized = code == 'ml' || code == 'hi';
+        await pipeline.startPipeline();
+        expect(
+          speech.initializedModel,
+          specialized ? 'whisper-$code.bin' : 'whisper.bin',
+        );
+        expect(speech.initializedLanguage, code);
+        expect(speech.isPack, specialized);
+        await pipeline.stopPipeline();
+      }
+    },
+  );
+
+  test('a selected language without a usable pack still runs Base', () async {
+    SharedPreferences.setMockInitialValues({
+      'model_path': 'whisper.bin',
+      'speech_language': 'ml',
+      'whisper_hi_path': 'whisper-hi.bin',
+      'whisper_hi_enabled': true,
+      'whisper_ml_enabled': true,
+    });
+    await pipeline.startPipeline();
+    expect(speech.initializedLanguage, 'ml');
+    expect(speech.initializedModel, 'whisper.bin');
+    expect(speech.isPack, isFalse);
+  });
+
+  testWidgets(
+    'select Malayalam from the listening panel and change it to Hindi in Settings',
+    (tester) async {
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MurmurApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Auto-detect'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Malayalam · മലയാളം'));
+      await tester.pumpAndSettle();
+      expect(find.text('Download Malayalam Whisper · 539 MB'), findsOneWidget);
+      expect(
+        find.textContaining('download Malayalam Whisper.'),
+        findsOneWidget,
+      );
+      expect(
+        container.read(settingsProvider).requireValue.speechLanguage,
+        'ml',
+      );
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Speech language'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Hindi');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hindi · हिन्दी'));
+      await tester.pumpAndSettle();
+      expect(find.text('Hindi Whisper'), findsOneWidget);
+      expect(find.text('Malayalam Whisper'), findsNothing);
+      expect(
+        container.read(settingsProvider).requireValue.speechLanguage,
+        'hi',
+      );
+      expect(audio.chunks.hasListener, isFalse);
+    },
+  );
+
+  testWidgets('a pack-only installation can switch back from Auto-detect', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'speech_language': 'auto',
+      'whisper_hi_path': 'whisper-hi.bin',
+      'whisper_hi_enabled': true,
+    });
+    await tester.pumpWidget(
+      UncontrolledProviderScope(container: container, child: const MurmurApp()),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Auto-detect'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hindi · हिन्दी'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start listening'), findsOneWidget);
+    expect(find.textContaining('Hindi Whisper · Audio'), findsOneWidget);
   });
 
   test(

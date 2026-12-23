@@ -16,7 +16,10 @@ class ModelChannel(private val activity: MainActivity, messenger: BinaryMessenge
     companion object {
         const val PICK_MODEL = 82
         private val files = mapOf(
-            "whisper" to "whisper.bin", "vad" to "silero_vad.onnx",
+            "whisper" to "whisper.bin",
+            "whisperHindi" to "whisper-hi.bin",
+            "whisperMalayalam" to "whisper-ml.bin",
+            "vad" to "silero_vad.onnx",
             "speaker" to "ecapa_tdnn.onnx", "gemma" to "gemma.task"
         )
     }
@@ -148,7 +151,7 @@ class ModelChannel(private val activity: MainActivity, messenger: BinaryMessenge
                 check(directory.isDirectory || directory.mkdirs())
                 val source = checkNotNull(context.contentResolver.openInputStream(uri))
                 source.buffered().use { input ->
-                    if (name == files["whisper"]) {
+                    if (name in setOf(files["whisper"], files["whisperHindi"], files["whisperMalayalam"])) {
                         input.mark(4)
                         // Little-endian GGML magic used by whisper.cpp.
                         check(input.read() == 0x6c && input.read() == 0x6d &&

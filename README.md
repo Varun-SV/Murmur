@@ -4,7 +4,7 @@ Murmur listens for spoken reminders on Android. Say “Remind me to call the doc
 
 ## Try it on Android
 
-[Download Murmur for Android ARM64](https://github.com/Varun-SV/Murmur/releases/download/v0.3.1/Murmur-0.3.1-arm64.apk) · [All release files and checksums](https://github.com/Varun-SV/Murmur/releases/tag/v0.3.1)
+[Download Murmur for Android ARM64](https://github.com/Varun-SV/Murmur/releases/download/v0.4.0/Murmur-0.4.0-arm64.apk) · [All release files and checksums](https://github.com/Varun-SV/Murmur/releases/tag/v0.4.0)
 
 Use an ARM64 phone running Android 8.0 (API 26) or later. This test build uses a debug signing key.
 
@@ -15,9 +15,24 @@ Use an ARM64 phone running Android 8.0 (API 26) or later. This test build uses a
 
 Only Whisper is required. If you have Whisper already, tap **Transcripts → Download Silero** to add silence filtering. **Settings** lets you download each model individually. Cancelling a download leaves previously installed models in place. Retry an interrupted download from the beginning.
 
-For offline setup, copy [ggml-base.bin (148 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.3.1/ggml-base.bin) and optionally [silero_vad.onnx (2.3 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.3.1/silero_vad.onnx) and [ecapa_tdnn.onnx (42 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.3.1/ecapa_tdnn.onnx) to the phone. Use **Import** under each corresponding model in **Settings**.
+For offline setup, copy [ggml-base.bin (148 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.4.0/ggml-base.bin) and optionally [silero_vad.onnx (2.3 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.4.0/silero_vad.onnx) and [ecapa_tdnn.onnx (42 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.4.0/ecapa_tdnn.onnx) to the phone. Use **Import** under each corresponding model in **Settings**.
 
 You can switch apps while listening. Keep the listening notification enabled. Android can end a session if it reclaims the app process. Opening the app or rebooting the phone does not turn the microphone back on.
+
+## Hindi and Malayalam
+
+Stop listening and tap **Auto-detect** on Reminders or Transcripts, or open **Settings → Speech language**. Choose **Hindi · हिन्दी** or **Malayalam · മലയാളം** before speaking. The selection persists across restarts. Switching back to Auto-detect uses multilingual Whisper Base for each phrase.
+
+For better native-script results, tap the download that appears for your selected language. Keep Murmur open until it finishes. Each model is stored separately and activates only for its language. To switch back to Base without removing the download, turn off that model in Settings.
+
+| Speech language | Optional model and offline import file | Example to try |
+| --- | --- | --- |
+| Hindi | [Hindi Whisper · 190 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.4.0/ggml-hindi-small-q5_1.bin) | मुझे कल सुबह नौ बजे डॉक्टर को फ़ोन करना है। |
+| Malayalam | [Malayalam Whisper · 539 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.4.0/ggml-malayalam-medium-q5_0.bin) | നാളെ രാവിലെ ഒമ്പത് മണിക്ക് ഡോക്ടറെ വിളിക്കണം. |
+
+Tap **Start listening**, wait for **Listening**, say a short sentence, pause and check **Transcripts**. Keep listening on until the result appears. Malayalam uses a larger model, so it can take a minute or longer on slower devices. Try a shorter phrase if the end is missing. Switching languages requires stopping first. The [language-specific models](https://huggingface.co/alexthe4566/indic-whisper-ggml/tree/79fb5eabc61418cb4d33d8fd826750b1285fdccd) work offline and need no sign-in.
+
+Without the extra download, Base uses the selected language. It can get the script wrong or spell words in Latin letters. Even a correct transcript may not create a reminder. Spoken date and time recognition currently targets English.
 
 ## What to expect
 
@@ -48,7 +63,7 @@ If an optional model is unavailable Murmur falls back to the remaining features.
 
 ## Build from source
 
-For an x86_64 Android emulator, use the [native x86_64 APK](https://github.com/Varun-SV/Murmur/releases/download/v0.3.1/Murmur-0.3.1-x86_64.apk). Running the ARM64 APK through ARM translation on the Android 16 x86_64 emulator can crash while loading ONNX Runtime. Both architectures use identical models.
+For an x86_64 Android emulator, use the [native x86_64 APK](https://github.com/Varun-SV/Murmur/releases/download/v0.4.0/Murmur-0.4.0-x86_64.apk). Running the ARM64 APK through ARM translation on the Android 16 x86_64 emulator can crash while loading ONNX Runtime. Both architectures use identical models.
 
 The tested toolchain uses Flutter 3.35.7, Dart 3.9.2, JDK 17 or 21, Android SDK 36, NDK 27.0.12077973 and CMake 3.22.1. Install the SDK components through Android Studio and accept their licenses. The Gradle build compiles the pinned whisper.cpp submodule and packages the bridge automatically.
 
@@ -71,6 +86,8 @@ The output is `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`. Configu
 - `PipelineNotifier` coordinates the in-memory buffer, the long-lived Whisper and ONNX isolate, session speaker labels and reminder extraction.
 - `RuleEngine` loads `assets/patterns/reminder_patterns.json`. `TimeParser` interprets spoken times. The optional native MediaPipe worker refines matched tasks.
 - Riverpod connects the screens to SQLite, Android AlarmManager and local notifications. The alarm callback looks up the current reminder by ID.
+
+The [private PC transcription proposal](docs/private-pc.md) outlines a future opt-in mode. This release processes all speech on the phone.
 
 The iOS files are an incomplete port and require a macOS/Xcode build and device validation. See [the engineering notes](CLAUDE.md) for platform contracts.
 

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -6,6 +7,14 @@ import 'package:murmur/core/result.dart';
 import 'package:murmur/core/stt/whisper_service.dart';
 
 void main() {
+  test('partial UTF-8 tokens preserve readable Hindi and Malayalam text', () {
+    for (final phrase in ['हिन्दी में बात करें।', 'മലയാളം സംസാരിക്കാം.']) {
+      expect(decodeWhisperText(utf8.encode(phrase)), phrase);
+      final truncated = [...utf8.encode(phrase), 0xe0, 0xb4];
+      expect(decodeWhisperText(truncated), startsWith(phrase));
+    }
+  });
+
   test(
     'Stop closes pending reply ports even when their listeners remove themselves',
     () async {

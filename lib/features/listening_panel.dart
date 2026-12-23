@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:murmur/core/stt/speech_languages.dart';
 import 'package:murmur/features/settings/settings_provider.dart';
+import 'package:murmur/features/settings/speech_language_picker.dart';
 import 'package:murmur/services/model_manager.dart';
 import 'package:murmur/services/pipeline_orchestrator.dart';
 
@@ -90,7 +92,15 @@ class ListeningPanel extends ConsumerWidget {
     final state = ref.watch(pipelineProvider);
     final settings = ref.watch(settingsProvider);
     final transfer = ref.watch(modelTransferProvider);
-    final setup = settings.valueOrNull?.whisperModelPath.isEmpty ?? false;
+    final setup = settings.valueOrNull?.activeWhisperPath.isEmpty ?? false;
+    final language = settings.valueOrNull?.speechLanguage ?? 'auto';
+    final pack = settings.valueOrNull?.languagePack;
+    final offerPack =
+        pack != null &&
+        settings.valueOrNull!.path(pack).isEmpty &&
+        !state.active;
+    final canChooseLanguage =
+        !setup || (settings.valueOrNull?.enabledPacks.isNotEmpty ?? false);
     final includeVad = settings.valueOrNull?.vadModelPath.isEmpty ?? false;
     final addSilero =
         offerSilero && !setup && includeVad && state is PipelineIdle;
@@ -122,15 +132,18 @@ class ListeningPanel extends ConsumerWidget {
       PipelineRecording(:final unavailable) when unavailable.isNotEmpty =>
         'Listening without ${unavailable.join(', ')}. Check Settings.',
       PipelineRecording() =>
-        'Speak now. Pause briefly to transcribe your reminder.',
+        '${speechLanguages[language]}. Speak now, then pause briefly.',
       PipelineStarting() => 'Loading the speech model on this device.',
       PipelineStopping() => 'Releasing the microphone.',
       _ when setup && includeVad =>
         'Whisper transcribes speech and Silero VAD skips silence. Download both (150 MB) to listen offline.',
       _ when setup => 'Download Whisper (148 MB) for offline transcripts.',
+      _ when offerPack =>
+        'Whisper Base is ready. For better results in the original script, download ${pack.label}.',
       _ when addSilero =>
-        'Whisper is ready. Add Silero VAD (2.3 MB) to skip silence.',
-      _ => 'Audio stays on this phone and is never saved.',
+        '${settings.requireValue.activeWhisper.label} is ready. Add Silero VAD (2.3 MB) to skip silence.',
+      _ =>
+        '${settings.valueOrNull?.activeWhisper.label ?? 'Whisper'} · Audio stays on this phone.',
     };
     const mint = Color(0xffb4f2cf);
     return Container(
@@ -241,6 +254,13 @@ class ListeningPanel extends ConsumerWidget {
                             : 'Start listening',
                       ),
                     ),
+                    if (canChooseLanguage && !state.active && settings.hasValue)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(foregroundColor: mint),
+                        onPressed: () => chooseSpeechLanguage(context, ref),
+                        icon: const Icon(Icons.translate_rounded, size: 19),
+                        label: Text(speechLanguages[language]!),
+                      ),
                     if (recording)
                       TextButton.icon(
                         style: TextButton.styleFrom(
@@ -270,7 +290,24 @@ class ListeningPanel extends ConsumerWidget {
                         icon: const Icon(Icons.folder_open_rounded, size: 19),
                         label: const Text('Import Whisper'),
                       ),
-                    if (addSilero)
+                    if (offerPack)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(foregroundColor: mint),
+                        onPressed:
+                            disabled
+                                ? null
+                                : () => installModel(
+                                  context,
+                                  ref,
+                                  pack,
+                                  download: true,
+                                ),
+                        icon: const Icon(Icons.download_rounded, size: 19),
+                        label: Text(
+                          'Download ${pack.label} · ${pack.downloadSize}',
+                        ),
+                      ),
+                    if (addSilero && !offerPack)
                       TextButton.icon(
                         style: TextButton.styleFrom(foregroundColor: mint),
                         onPressed:

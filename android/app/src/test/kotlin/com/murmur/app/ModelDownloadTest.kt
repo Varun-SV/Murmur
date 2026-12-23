@@ -23,7 +23,7 @@ class ModelDownloadTest {
 
     @Test fun gemmaUsesPinnedPublicMirrorWithOriginalBundleDigest() {
         val catalog = ModelDownload.catalog
-        assertEquals(setOf("whisper", "vad", "speaker", "gemma"), catalog.keys)
+        assertEquals(setOf("whisper", "whisperHindi", "whisperMalayalam", "vad", "speaker", "gemma"), catalog.keys)
         for (asset in catalog.values) {
             assertTrue(asset.url.startsWith("https://"))
             assertTrue(asset.sha256.matches(Regex("[0-9a-f]{64}")))
@@ -36,6 +36,19 @@ class ModelDownloadTest {
         )
         assertEquals(554661243L, gemma.bytes)
         assertEquals("e3d981c01aeaaac69a84ffa0d4be13281b3176731063f1bea1c9fe6887bd9dee", gemma.sha256)
+    }
+
+    @Test fun languageModelsArePinnedAndSeparateFromBase() {
+        val prefix = "https://huggingface.co/alexthe4566/indic-whisper-ggml/resolve/" +
+            "79fb5eabc61418cb4d33d8fd826750b1285fdccd/"
+        val hindi = ModelDownload.catalog.getValue("whisperHindi")
+        assertEquals(prefix + "ggml-hindi-small-q5_1.bin?download=true", hindi.url)
+        assertEquals(190085487L, hindi.bytes)
+        assertEquals("6813fed7ffa6c3fa14490c1f1788d2d8b6e3b7badf59a2f75fb4c5c21cf00f3f", hindi.sha256)
+        val malayalam = ModelDownload.catalog.getValue("whisperMalayalam")
+        assertEquals(prefix + "ggml-malayalam-medium-q5_0.bin?download=true", malayalam.url)
+        assertEquals(539212467L, malayalam.bytes)
+        assertEquals("1a1ba89f8354ac0359ddc841c39b5cb51f2e246e02d718aa8c5707e98fe81394", malayalam.sha256)
     }
 
     @Test fun wrongHashTruncationAndExcessPreserveExistingFile() {

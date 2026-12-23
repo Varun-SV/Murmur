@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:murmur/core/result.dart';
+import 'package:murmur/core/stt/speech_languages.dart';
 import 'package:murmur/features/listening_panel.dart';
 import 'package:murmur/features/settings/settings_provider.dart';
+import 'package:murmur/features/settings/speech_language_picker.dart';
 import 'package:murmur/services/model_manager.dart';
 import 'package:murmur/services/pipeline_orchestrator.dart';
 
@@ -36,11 +38,33 @@ class SettingsScreen extends ConsumerWidget {
                 children: [
                   Text(
                     active
-                        ? 'Stop listening to change models.'
+                        ? 'Stop listening to change the speech language or models.'
                         : 'Download from GitHub or Hugging Face, or import your own files. Models work offline.',
                     style: text.bodyLarge,
                   ),
-                  for (final model in ModelType.values) ...[
+                  const SizedBox(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.translate_rounded),
+                    title: const Text('Speech language'),
+                    subtitle: Text(speechLanguages[value.speechLanguage]!),
+                    trailing: const Icon(Icons.chevron_right),
+                    enabled: enabled,
+                    onTap: () => chooseSpeechLanguage(context, ref),
+                  ),
+                  const Text(
+                    'Choose the language you speak. Select Hindi or Malayalam to see its optional model below.',
+                  ),
+                  if (value.languagePack case final pack?)
+                    _ModelTile(
+                      model: pack,
+                      settings: value,
+                      enabled: enabled,
+                      transfer: transfer?.model == pack ? transfer : null,
+                    ),
+                  for (final model in ModelType.values.where(
+                    (m) => m.language == null,
+                  )) ...[
                     if (model == ModelType.vad)
                       Padding(
                         padding: const EdgeInsets.only(top: 24),
@@ -90,7 +114,11 @@ class _ModelTile extends ConsumerWidget {
     final title = model.label;
     final description = switch (model) {
       ModelType.whisper =>
-        'Transcribe speech with multilingual Whisper Base. Required for listening.',
+        'Whisper Base supports multiple languages and Auto-detect. It may miss words or use Latin letters for Hindi and Malayalam.',
+      ModelType.whisperHindi =>
+        'Trained for Hindi in Devanagari. Used only when Hindi is selected. Switch off to use Base.',
+      ModelType.whisperMalayalam =>
+        'Trained for Malayalam script. Uses more memory and can be slow. Used only when Malayalam is selected. Switch off to use Base.',
       ModelType.vad => 'Skip silent audio before running Whisper.',
       ModelType.speaker =>
         'Label speakers with ECAPA-TDNN. Labels reset when you stop listening.',
@@ -129,6 +157,13 @@ class _ModelTile extends ConsumerWidget {
             ),
             const SizedBox(height: 4),
             Text(description, style: text.bodyMedium),
+            if (model == settings.activeWhisper && path.isNotEmpty)
+              Text(
+                'Active speech model',
+                style: text.labelMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
             if (path.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 6),

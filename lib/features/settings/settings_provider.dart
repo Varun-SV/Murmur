@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:murmur/core/result.dart';
+import 'package:murmur/core/stt/speech_languages.dart';
 import 'package:murmur/services/model_manager.dart';
 
 @immutable
@@ -11,6 +12,9 @@ class AppSettings {
     this.vadEnabled = false,
     this.vadThreshold = 0.5,
     this.whisperModelPath = '',
+    this.speechLanguage = 'auto',
+    this.languagePackPaths = const {},
+    this.enabledPacks = const {},
     this.vadModelPath = '',
     this.speakerEncoderEnabled = false,
     this.speakerModelPath = '',
@@ -21,6 +25,19 @@ class AppSettings {
   final bool vadEnabled;
   final double vadThreshold;
   final String whisperModelPath;
+  final String speechLanguage;
+  final Map<ModelType, String> languagePackPaths;
+  final Set<ModelType> enabledPacks;
+  ModelType? get languagePack =>
+      ModelType.values
+          .where((type) => type.language == speechLanguage)
+          .firstOrNull;
+  ModelType get activeWhisper {
+    final pack = languagePack;
+    return pack != null && enabled(pack) ? pack : ModelType.whisper;
+  }
+
+  String get activeWhisperPath => path(activeWhisper);
   final String vadModelPath;
   final bool speakerEncoderEnabled;
   final String speakerModelPath;
@@ -29,12 +46,16 @@ class AppSettings {
 
   String path(ModelType model) => switch (model) {
     ModelType.whisper => whisperModelPath,
+    ModelType.whisperHindi ||
+    ModelType.whisperMalayalam => languagePackPaths[model] ?? '',
     ModelType.vad => vadModelPath,
     ModelType.speaker => speakerModelPath,
     ModelType.gemma => gemmaModelPath,
   };
   bool enabled(ModelType model) => switch (model) {
     ModelType.whisper => true,
+    ModelType.whisperHindi || ModelType.whisperMalayalam =>
+      enabledPacks.contains(model) && path(model).isNotEmpty,
     ModelType.vad => vadEnabled,
     ModelType.speaker => speakerEncoderEnabled,
     ModelType.gemma => llmEnabled,
@@ -45,11 +66,15 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
   late SharedPreferences _prefs;
   static const _paths = {
     ModelType.whisper: 'model_path',
+    ModelType.whisperHindi: 'whisper_hi_path',
+    ModelType.whisperMalayalam: 'whisper_ml_path',
     ModelType.vad: 'vad_model_path',
     ModelType.speaker: 'speaker_model_path',
     ModelType.gemma: 'gemma_model_path',
   };
   static const _enabled = {
+    ModelType.whisperHindi: 'whisper_hi_enabled',
+    ModelType.whisperMalayalam: 'whisper_ml_enabled',
     ModelType.vad: 'vad_enabled',
     ModelType.speaker: 'speaker_enabled',
     ModelType.gemma: 'llm_enabled',
@@ -65,12 +90,35 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     vadEnabled: _prefs.getBool('vad_enabled') ?? false,
     vadThreshold: _prefs.getDouble('vad_threshold')?.clamp(0.1, 0.9) ?? 0.5,
     whisperModelPath: _prefs.getString('model_path') ?? '',
+    speechLanguage: _readLanguage(),
+    languagePackPaths: {
+      for (final type in ModelType.values)
+        if (type.language != null) type: _prefs.getString(_paths[type]!) ?? '',
+    },
+    enabledPacks: {
+      for (final type in ModelType.values)
+        if (type.language != null && (_prefs.getBool(_enabled[type]!) ?? false))
+          type,
+    },
     vadModelPath: _prefs.getString('vad_model_path') ?? '',
     speakerEncoderEnabled: _prefs.getBool('speaker_enabled') ?? false,
     speakerModelPath: _prefs.getString('speaker_model_path') ?? '',
     llmEnabled: _prefs.getBool('llm_enabled') ?? false,
     gemmaModelPath: _prefs.getString('gemma_model_path') ?? '',
   );
+
+  String _readLanguage() {
+    final language = _prefs.getString('speech_language');
+    return language != null && speechLanguages.containsKey(language)
+        ? language
+        : 'auto';
+  }
+
+  Future<void> setSpeechLanguage(String code) async {
+    if (!speechLanguages.containsKey(code)) return;
+    await _prefs.setString('speech_language', code);
+    state = AsyncData(_read());
+  }
 
   Future<void> setEnabled(ModelType type, bool enabled) async {
     final key = _enabled[type];

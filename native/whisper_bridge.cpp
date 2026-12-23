@@ -18,6 +18,8 @@
 
 struct WhisperContext {
     whisper_context* wctx;
+    std::string language = "auto";
+    bool language_pack = false;
 };
 
 WhisperContext* whisper_bridge_init(const char* model_path) {
@@ -43,6 +45,21 @@ void whisper_bridge_free(WhisperContext* ctx) {
     }
 }
 
+int whisper_bridge_set_language(WhisperContext* ctx, const char* language, int language_pack) {
+    if (!ctx || !language) return -1;
+    const bool automatic = std::strcmp(language, "auto") == 0;
+    if (!automatic && whisper_lang_id(language) < 0) return -1;
+    if (language_pack && std::strcmp(language, "hi") != 0 && std::strcmp(language, "ml") != 0) return -1;
+    if (!whisper_is_multilingual(ctx->wctx)) {
+        if (!automatic && std::strcmp(language, "en") != 0) return -2;
+        ctx->language = "en";
+    } else {
+        ctx->language = language;
+    }
+    ctx->language_pack = language_pack != 0;
+    return 0;
+}
+
 int whisper_bridge_transcribe(
     WhisperContext* ctx,
     const float*    pcm_f32,
@@ -58,13 +75,29 @@ int whisper_bridge_transcribe(
     params.print_special    = false;
     params.print_realtime   = false;
     params.print_timestamps = false;
-    params.language         = "auto";
+    params.language         = ctx->language.c_str();
+    params.translate        = false;
+    params.no_context       = true;
     params.n_threads        = 4; // Sweet spot on arm64 for speed vs battery
-    // Whisper uses 50 encoder positions per second. Keep at least two
-    // seconds of padding and use the full context for long recordings.
-    if (n_samples <= 8 * WHISPER_SAMPLE_RATE) {
+    // The Hindi and Malayalam fine-tunes expect short untimed utterances.
+    // Keep timestamps for the general model and leave Auto and English
+    // decoding unchanged. Limit expensive retries on low-confidence speech.
+    if (ctx->language_pack) {
+        params.no_timestamps = true;
+        params.single_segment = true;
+        params.temperature_inc = 0.0f;
+        params.greedy.best_of = 1;
+    } else if (ctx->language != "en" && ctx->language != "auto") {
+        params.temperature_inc = 0.6f; // at most one fallback
+        params.greedy.best_of = 1;
+        if (ctx->language == "hi") {
+            params.initial_prompt = "यह हिन्दी में बातचीत है।";
+        }
+    }
+    const bool shorten = ctx->language_pack || ctx->language == "en" || ctx->language == "auto";
+    if (shorten && n_samples <= 8 * WHISPER_SAMPLE_RATE) {
         params.audio_ctx = 512;
-    } else if (n_samples <= 12 * WHISPER_SAMPLE_RATE) {
+    } else if (shorten && n_samples <= 12 * WHISPER_SAMPLE_RATE) {
         params.audio_ctx = 768;
     }
 
@@ -81,8 +114,14 @@ int whisper_bridge_transcribe(
         const char* seg = whisper_full_get_segment_text(ctx->wctx, i);
         if (seg) text += seg;
     }
-    strncpy(out_text, text.c_str(), 4095);
-    out_text[4095] = '\0';
+    // Never cut through a multibyte character at the FFI buffer boundary.
+    size_t bytes = text.size();
+    if (bytes > 4095) {
+        bytes = 4095;
+        while (bytes && (text[bytes] & 0xc0) == 0x80) --bytes;
+    }
+    std::memcpy(out_text, text.data(), bytes);
+    out_text[bytes] = '\0';
 
     // Language
     int lang_id = whisper_full_lang_id(ctx->wctx);

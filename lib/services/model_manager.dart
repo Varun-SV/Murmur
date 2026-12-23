@@ -7,13 +7,16 @@ import 'package:murmur/core/result.dart';
 
 enum ModelType {
   whisper('Whisper', '148 MB'),
+  whisperHindi('Hindi Whisper', '190 MB', 'hi'),
+  whisperMalayalam('Malayalam Whisper', '539 MB', 'ml'),
   vad('Silero VAD', '2.3 MB'),
   speaker('Speaker labels', '42 MB'),
   gemma('Gemma', '555 MB');
 
-  const ModelType(this.label, this.downloadSize);
+  const ModelType(this.label, this.downloadSize, [this.language]);
   final String label;
   final String downloadSize;
+  final String? language;
 }
 
 final modelManagerProvider = Provider((ref) => ModelManager());

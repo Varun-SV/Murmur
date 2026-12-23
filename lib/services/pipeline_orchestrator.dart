@@ -109,9 +109,11 @@ class PipelineNotifier extends Notifier<PipelineState> {
       final settings = await ref.read(settingsProvider.future);
       if (!_current(session)) return;
       final models = ref.read(modelManagerProvider);
-      if (!await models.available(settings.whisperModelPath)) {
+      if (!await models.available(settings.activeWhisperPath)) {
         return _stop(
-          'Download or import Whisper in Settings before listening.',
+          settings.activeWhisper.language == null
+              ? 'Download or import Whisper in Settings before listening.'
+              : 'Redownload ${settings.activeWhisper.label} in Settings or switch it off to use Base.',
         );
       }
       if (!_current(session)) return;
@@ -119,7 +121,11 @@ class PipelineNotifier extends Notifier<PipelineState> {
         return _stop('Could not load reminder rules.');
       }
       if (!_current(session)) return;
-      final init = await _speech.initialize(settings.whisperModelPath);
+      final init = await _speech.initialize(
+        settings.activeWhisperPath,
+        language: settings.speechLanguage,
+        languagePack: settings.activeWhisper.language != null,
+      );
       if (!_current(session)) {
         await _speech.dispose();
         return;

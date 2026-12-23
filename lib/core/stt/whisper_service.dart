@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -14,6 +15,11 @@ import 'package:murmur/core/stt/speaker_encoder.dart';
 import 'package:murmur/core/stt/whisper_ffi.dart';
 
 final _log = Logger('WhisperService');
+
+// A partial UTF-8 token at a segment boundary must not discard the rest of
+// a multibyte phrase. Keep the replacement marker rather than joining words.
+String decodeWhisperText(List<int> bytes) =>
+    utf8.decode(bytes, allowMalformed: true).trim();
 
 class TranscriptResult {
   const TranscriptResult({
@@ -69,8 +75,14 @@ Future<Result<TranscriptResult?>> _recognize(
       confidence,
     );
     if (rc != 0) return Err('Whisper transcription failed ($rc).');
-    final transcript = text.toDartString().trim();
-    if (transcript.isEmpty) return const Ok(null);
+    final transcript = decodeWhisperText(
+      text.cast<Uint8>().asTypedList(text.length),
+    );
+    if (transcript.replaceAll('\uFFFD', '').trim().isEmpty) {
+      return const Err(
+        'Whisper returned no words. Check Speech language in Settings or try another Whisper model.',
+      );
+    }
 
     Float32List? embedding;
     if (speaker.isLoaded) {
@@ -103,8 +115,10 @@ enum _Operation { vad, speaker, transcribe }
 
 typedef _Request = (_Operation, Object, double, SendPort);
 
-Future<void> _worker((String, SendPort, RootIsolateToken?) args) async {
-  final (path, ready, token) = args;
+Future<void> _worker(
+  (String, String, bool, SendPort, RootIsolateToken?) args,
+) async {
+  final (path, language, languagePack, ready, token) = args;
   final inbox = ReceivePort();
   final vad = VadDetector();
   final speaker = SpeakerEncoder();
@@ -120,6 +134,20 @@ Future<void> _worker((String, SendPort, RootIsolateToken?) args) async {
     if (ctx == nullptr) {
       ready.send('Cannot load Whisper. Import a valid GGML model in Settings.');
       return;
+    }
+    final code = language.toNativeUtf8();
+    try {
+      final rc = ffi.setLanguage(ctx, code, languagePack ? 1 : 0);
+      if (rc != 0) {
+        ready.send(
+          rc == -2
+              ? 'This model only supports English. Download multilingual Whisper in Settings.'
+              : 'Unsupported speech language. Choose Auto-detect in Settings.',
+        );
+        return;
+      }
+    } finally {
+      malloc.free(code);
     }
     if (token != null) {
       BackgroundIsolateBinaryMessenger.ensureInitialized(token);
@@ -189,14 +217,24 @@ class WhisperService {
     }
   }
 
-  Future<Result<void>> initialize(String modelPath) async {
+  Future<Result<void>> initialize(
+    String modelPath, {
+    String language = 'auto',
+    bool languagePack = false,
+  }) async {
     if (_workerPort != null) return const Ok(null);
     final ready = ReceivePort();
     final exit = ReceivePort();
     try {
       final isolate = await Isolate.spawn(
         _worker,
-        (modelPath, ready.sendPort, RootIsolateToken.instance),
+        (
+          modelPath,
+          language,
+          languagePack,
+          ready.sendPort,
+          RootIsolateToken.instance,
+        ),
         onExit: exit.sendPort,
         debugName: 'Murmur speech',
       );
