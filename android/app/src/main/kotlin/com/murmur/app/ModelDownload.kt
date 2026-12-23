@@ -13,8 +13,6 @@ internal class ModelDownload(private val asset: Asset) {
 
     companion object {
         private const val RELEASE = "https://github.com/Varun-SV/Murmur/releases/download/v0.2.0/"
-        const val GEMMA_PAGE = "https://huggingface.co/litert-community/Gemma3-1B-IT"
-        private const val GEMMA_URL = "$GEMMA_PAGE/resolve/a9bd85643f05cdb1e5cd5af7ba4e74b0e8210ca0/gemma3-1b-it-int4.task"
         val catalog = mapOf(
             "whisper" to Asset(
                 RELEASE + "ggml-base.bin", 147951465,
@@ -28,14 +26,14 @@ internal class ModelDownload(private val asset: Asset) {
                 "https://huggingface.co/Pawls2theWall/equivl-ecapa-voxceleb-onnx/resolve/4393ad2afd9af3621bcf602ac49e380c9de8306b/model_fp16.onnx",
                 42324080, "c59760b0a30dd905e3757cbb9ddf5dde22f9a099dc3e74de77c263cbb202e67c"
             ),
+            // Public mirror. Keep the original LiteRT Community bundle's size and digest.
             "gemma" to Asset(
-                GEMMA_URL, 554661243,
+                "https://huggingface.co/nikhil2024/gemma3-1b-it-litert-mirror/resolve/" +
+                    "bad50bc8328170cf6f30336d33a4efe2d6f03eb4/gemma3-1b-it-int4.task?download=true",
+                554661243,
                 "e3d981c01aeaaac69a84ffa0d4be13281b3176731063f1bea1c9fe6887bd9dee"
             )
         )
-
-        fun authorization(url: String, token: String?): String? =
-            if (url == GEMMA_URL && token != null) "Bearer $token" else null
     }
 
     @Volatile var cancelled = false
@@ -45,13 +43,13 @@ internal class ModelDownload(private val asset: Asset) {
         cancelled = true
     }
 
-    fun download(destination: File, token: String?, progress: (Int) -> Unit): Boolean {
+    fun download(destination: File, progress: (Int) -> Unit): Boolean {
         val directory = checkNotNull(destination.parentFile)
         check(directory.isDirectory || directory.mkdirs())
         if (directory.usableSpace < asset.bytes) throw StorageFull()
         var url = URL(asset.url)
-        // Handle redirects ourselves. Never forward the one-use credential to a file host.
-        repeat(6) { hop ->
+        // Require HTTPS on each hop, including the signed file-host redirect.
+        repeat(6) {
             if (cancelled) return false
             if (url.protocol != "https") throw IOException()
             val connection = url.openConnection() as HttpsURLConnection
@@ -61,14 +59,10 @@ internal class ModelDownload(private val asset: Asset) {
                 connection.useCaches = false
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty("Accept-Encoding", "identity")
-                if (hop == 0) authorization(url.toString(), token)?.let {
-                    connection.setRequestProperty("Authorization", it)
-                }
                 when (connection.responseCode) {
                     200 -> return connection.inputStream.use { install(it, destination, progress) }
                     301, 302, 303, 307, 308 ->
                         url = URL(url, connection.getHeaderField("Location") ?: throw IOException())
-                    401, 403 -> if (asset.url == GEMMA_URL) throw AccessDenied() else throw IOException()
                     else -> throw IOException()
                 }
             } finally {
@@ -114,5 +108,4 @@ internal class ModelDownload(private val asset: Asset) {
 
     class InvalidModel : IOException()
     class StorageFull : IOException()
-    class AccessDenied : IOException()
 }

@@ -4,18 +4,18 @@ Murmur listens for spoken reminders on Android. Say “Remind me to call the doc
 
 ## Try it on Android
 
-[Download Murmur for Android ARM64](https://github.com/Varun-SV/Murmur/releases/download/v0.3.0/Murmur-0.3.0-arm64.apk) · [All release files and checksums](https://github.com/Varun-SV/Murmur/releases/tag/v0.3.0)
+[Download Murmur for Android ARM64](https://github.com/Varun-SV/Murmur/releases/download/v0.3.1/Murmur-0.3.1-arm64.apk) · [All release files and checksums](https://github.com/Varun-SV/Murmur/releases/tag/v0.3.1)
 
 Use an ARM64 phone running Android 8.0 (API 26) or later. This test build uses a debug signing key.
 
 1. Open the APK to install Murmur. If you have the earlier test build, choose **Update** to keep your reminders and models.
 2. On **Reminders** or **Transcripts**, tap **Download models**. Keep Murmur open while it installs Whisper Base for speech recognition and Silero VAD to skip silence (about 150 MB total). Wait for **Ready to listen**.
 3. Tap **Start listening** and allow microphone access and notifications. Wait for **Listening**, then say “Remind me to call the doctor tomorrow at 9 AM.” Watch **Mic level** move as you speak. Pause for a couple of seconds and keep listening on while **Transcribing…** is visible. Check **Transcripts** for the words and **Reminders** for the saved task and local time.
-4. Use **Stop listening** in Murmur or the microphone notification. Stopping discards unfinished audio. Removing the app from recent tasks also ends the session.
+4. Use **Stop listening** in Murmur or the microphone notification. Stopping discards unfinished audio and ignores any late transcript. When **Ready to listen** returns you can start a new session. If Android cannot confirm microphone shutdown, check the listening notification. Removing the app from recent tasks also ends the session.
 
 Only Whisper is required. If you have Whisper already, tap **Transcripts → Download Silero** to add silence filtering. **Settings** lets you download each model individually. Cancelling a download leaves previously installed models in place. Retry an interrupted download from the beginning.
 
-For offline setup, copy [ggml-base.bin (148 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.3.0/ggml-base.bin) and optionally [silero_vad.onnx (2.3 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.3.0/silero_vad.onnx) and [ecapa_tdnn.onnx (42 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.3.0/ecapa_tdnn.onnx) to the phone. Use **Import** under each corresponding model in **Settings**.
+For offline setup, copy [ggml-base.bin (148 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.3.1/ggml-base.bin) and optionally [silero_vad.onnx (2.3 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.3.1/silero_vad.onnx) and [ecapa_tdnn.onnx (42 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.3.1/ecapa_tdnn.onnx) to the phone. Use **Import** under each corresponding model in **Settings**.
 
 You can switch apps while listening. Keep the listening notification enabled. Android can end a session if it reclaims the app process. Opening the app or rebooting the phone does not turn the microphone back on.
 
@@ -34,7 +34,7 @@ The Android APK uses Internet access only for model downloads you start. Downloa
 
 Listening, transcription, scheduling and reminders work offline. There is no account or cloud speech service. Audio stays in memory. The app keeps up to 100 recent transcript entries in memory and lets you clear them. It stores extracted reminders, time, language, confidence and an optional session speaker label in local SQLite. New reminders do not store the full conversation. Android app backup is disabled. Notification text may be visible on the lock screen according to your device settings.
 
-In **Settings**, use **Download** under **Speaker labels** for ECAPA-TDNN (42 MB) or **Gemma** for Gemma 3 1B (555 MB). Both are optional and turn on after installation. For Gemma, sign in to Hugging Face, [accept the model terms](https://huggingface.co/litert-community/Gemma3-1B-IT), then enter a [read token](https://huggingface.co/settings/tokens) with access to that model in the Android prompt. Murmur sends the token only to Hugging Face for this download and does not save it. The release contains the public models. Gemma comes directly from Hugging Face.
+In **Settings**, use **Download** under **Speaker labels** for ECAPA-TDNN (42 MB) or **Gemma** for Gemma 3 1B (555 MB). Both are optional and turn on after installation. Gemma downloads directly from a [public third-party mirror](https://huggingface.co/nikhil2024/gemma3-1b-it-litert-mirror) without a login or token. Murmur pins the mirror revision and checks the original LiteRT Community file size and SHA-256 before installation. [Gemma terms](https://ai.google.dev/gemma/terms) apply. If the mirror is unavailable, you can still import a compatible local file. The APK and GitHub release do not include Gemma weights.
 
 **Import** copies a local file into private app storage without broad file access. **Set path** is an advanced option for files already readable by the app. Android may restrict direct paths under `/sdcard/Download`.
 
@@ -48,7 +48,7 @@ If an optional model is unavailable Murmur falls back to the remaining features.
 
 ## Build from source
 
-For an x86_64 Android emulator, use the [native x86_64 APK](https://github.com/Varun-SV/Murmur/releases/download/v0.3.0/Murmur-0.3.0-x86_64.apk). Running the ARM64 APK through ARM translation on the Android 16 x86_64 emulator can crash while loading ONNX Runtime. Both architectures use identical models.
+For an x86_64 Android emulator, use the [native x86_64 APK](https://github.com/Varun-SV/Murmur/releases/download/v0.3.1/Murmur-0.3.1-x86_64.apk). Running the ARM64 APK through ARM translation on the Android 16 x86_64 emulator can crash while loading ONNX Runtime. Both architectures use identical models.
 
 The tested toolchain uses Flutter 3.35.7, Dart 3.9.2, JDK 17 or 21, Android SDK 36, NDK 27.0.12077973 and CMake 3.22.1. Install the SDK components through Android Studio and accept their licenses. The Gradle build compiles the pinned whisper.cpp submodule and packages the bridge automatically.
 

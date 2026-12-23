@@ -52,10 +52,10 @@ class AudioCaptureService {
   /// Returns the current capture state as reported by the native layer.
   Future<String> status() async {
     try {
-      return await _methodChannel.invokeMethod<String>('status') ?? 'idle';
+      return await _methodChannel.invokeMethod<String>('status') ?? 'unknown';
     } on PlatformException catch (e) {
       _log.warning('status() PlatformException: ${e.message}');
-      return 'idle';
+      return 'unknown';
     }
   }
 }

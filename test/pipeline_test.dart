@@ -26,6 +26,12 @@ class _Audio extends AudioCaptureService {
   final chunks = StreamController<Uint8List>.broadcast(sync: true);
   bool denied = false;
   int stops = 0;
+  Completer<Result<void>>? stopReply;
+  String captureStatus = 'idle';
+  bool throwOnStop = false;
+
+  @override
+  Future<String> status() async => captureStatus;
 
   @override
   Stream<Uint8List> get pcmStream => chunks.stream;
@@ -45,6 +51,8 @@ class _Audio extends AudioCaptureService {
   @override
   Future<Result<void>> stop() async {
     stops++;
+    if (throwOnStop) throw StateError('Platform disconnected');
+    if (stopReply != null) return stopReply!.future;
     return const Ok(null);
   }
 }
@@ -65,6 +73,8 @@ class _Speech extends WhisperService {
   int? samples;
   int calls = 0;
   int disposals = 0;
+  bool throwOnDispose = false;
+  Completer<void>? closing;
   static const sample = TranscriptResult(
     text:
         'Good morning! Remind me to call the doctor tomorrow. I need to buy milk.',
@@ -90,6 +100,8 @@ class _Speech extends WhisperService {
   @override
   Future<void> dispose() async {
     disposals++;
+    if (throwOnDispose) throw StateError('Worker already stopped');
+    await closing?.future;
   }
 }
 
@@ -235,6 +247,64 @@ void main() {
       expect(container.read(pipelineProvider), isA<PipelineRecording>());
     },
   );
+
+  test(
+    'Stop recovers when Android stopped capture but the reply never arrives',
+    () async {
+      await pipeline.startPipeline();
+      audio.stopReply = Completer<Result<void>>();
+      final stopping = pipeline.stopPipeline();
+      expect(container.read(pipelineProvider), isA<PipelineStopping>());
+      await stopping.timeout(const Duration(seconds: 5));
+      expect(container.read(pipelineProvider), isA<PipelineIdle>());
+      expect(audio.chunks.hasListener, isFalse);
+      expect(speech.disposals, 1);
+      await pipeline.startPipeline();
+      audio.stopReply!.complete(const Ok(null));
+      audio.stopReply = null;
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(pipelineProvider), isA<PipelineRecording>());
+    },
+  );
+
+  test(
+    'Stop leaves an actionable warning if Android cannot confirm shutdown',
+    () async {
+      await pipeline.startPipeline();
+      audio.throwOnStop = true;
+      audio.captureStatus = 'recording';
+      await pipeline.stopPipeline();
+      expect(container.read(pipelineProvider), isA<PipelineError>());
+      expect(speech.disposals, 1);
+      expect(audio.chunks.hasListener, isFalse);
+      audio.throwOnStop = false;
+      audio.captureStatus = 'idle';
+      await pipeline.startPipeline();
+      expect(container.read(pipelineProvider), isA<PipelineRecording>());
+    },
+  );
+
+  test(
+    'a worker cleanup exception cannot strand the screen on Stopping',
+    () async {
+      await pipeline.startPipeline();
+      speech.throwOnDispose = true;
+      await pipeline.stopPipeline();
+      expect(container.read(pipelineProvider), isA<PipelineIdle>());
+      expect(audio.stops, 1);
+      expect(audio.chunks.hasListener, isFalse);
+    },
+  );
+
+  test('Stop releases the mic without waiting for worker shutdown', () async {
+    await pipeline.startPipeline();
+    speech.closing = Completer<void>();
+    await pipeline.stopPipeline().timeout(const Duration(seconds: 1));
+    expect(container.read(pipelineProvider), isA<PipelineIdle>());
+    expect(audio.stops, 1);
+    expect(speech.calls, 0);
+    speech.closing!.complete();
+  });
 
   test(
     'stop invalidates a pending result and clears buffered audio before a restart',
@@ -384,7 +454,7 @@ void main() {
   );
 
   test(
-    'dismissing Gemma access does not enable the model or change the path',
+    'cancelling a Gemma download does not enable the model or change the path',
     () async {
       final previous = await container.read(settingsProvider.future);
       messenger.setMockMethodCallHandler(models, (call) async => null);
@@ -457,6 +527,38 @@ void main() {
       expect(settings.vadEnabled, isTrue);
     },
   );
+
+  testWidgets('Gemma downloads directly from Settings with only the model ID', (
+    tester,
+  ) async {
+    final requests = <MethodCall>[];
+    messenger.setMockMethodCallHandler(models, (call) async {
+      requests.add(call);
+      return 'gemma.task';
+    });
+    await tester.pumpWidget(
+      UncontrolledProviderScope(container: container, child: const MurmurApp()),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    final button = find.text('Download · 555 MB');
+    await tester.scrollUntilVisible(
+      button,
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(requests.single.method, 'download');
+    expect(requests.single.arguments, 'gemma');
+    expect(find.text('Installed · gemma.task'), findsOneWidget);
+    expect(container.read(settingsProvider).requireValue.llmEnabled, isTrue);
+    expect(audio.chunks.hasListener, isFalse);
+  });
 
   testWidgets(
     'cancel a download from Settings without starting the mic or losing the old model',

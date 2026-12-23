@@ -21,17 +21,21 @@ class ModelDownloadTest {
         assertEquals(1, directory.root.listFiles()!!.size)
     }
 
-    @Test fun credentialsAreRestrictedToTheExactGemmaAsset() {
+    @Test fun gemmaUsesPinnedPublicMirrorWithOriginalBundleDigest() {
         val catalog = ModelDownload.catalog
         assertEquals(setOf("whisper", "vad", "speaker", "gemma"), catalog.keys)
-        for ((id, asset) in catalog) {
+        for (asset in catalog.values) {
             assertTrue(asset.url.startsWith("https://"))
             assertTrue(asset.sha256.matches(Regex("[0-9a-f]{64}")))
-            assertNull(ModelDownload.authorization(asset.url, null))
-            val header = ModelDownload.authorization(asset.url, "read")
-            if (id == "gemma") assertEquals("Bearer read", header) else assertNull(header)
         }
-        assertNull(ModelDownload.authorization("https://example.com/weights", "read"))
+        val gemma = catalog.getValue("gemma")
+        assertEquals(
+            "https://huggingface.co/nikhil2024/gemma3-1b-it-litert-mirror/resolve/" +
+                "bad50bc8328170cf6f30336d33a4efe2d6f03eb4/gemma3-1b-it-int4.task?download=true",
+            gemma.url
+        )
+        assertEquals(554661243L, gemma.bytes)
+        assertEquals("e3d981c01aeaaac69a84ffa0d4be13281b3176731063f1bea1c9fe6887bd9dee", gemma.sha256)
     }
 
     @Test fun wrongHashTruncationAndExcessPreserveExistingFile() {

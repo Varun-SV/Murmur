@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 
@@ -168,16 +169,24 @@ Future<void> _worker((String, SendPort, RootIsolateToken?) args) async {
 }
 
 class WhisperService {
+  WhisperService();
+
+  @visibleForTesting
+  WhisperService.withWorker(SendPort worker) : _workerPort = worker;
+
   SendPort? _workerPort;
   Future<dynamic>? _exit;
   final _pending = <ReceivePort>{};
 
   void _disconnect() {
     _workerPort = null;
-    for (final reply in _pending) {
+    // Closing a port can complete an outstanding request and run its
+    // finally block. Detach the whole batch before closing any of them.
+    final pending = _pending.toList();
+    _pending.clear();
+    for (final reply in pending) {
       reply.close();
     }
-    _pending.clear();
   }
 
   Future<Result<void>> initialize(String modelPath) async {

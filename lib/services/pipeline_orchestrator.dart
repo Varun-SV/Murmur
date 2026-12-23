@@ -371,15 +371,51 @@ class PipelineNotifier extends Notifier<PipelineState> {
 
   Future<void> stopPipeline() => _stop(null);
 
+  static const _micUnconfirmed =
+      'Could not confirm the microphone stopped. Check Android’s listening notification and tap Stop if it is still visible.';
+
   Future<void> _stop(String? error) async {
     if (_disposed || state is PipelineStopping || state is PipelineIdle) return;
+    // Invalidate callbacks before cancelling the stream. Stop never flushes
+    // the buffer or waits for a transcript.
     final session = ++_session;
     state = const PipelineStopping();
-    ref.read(speakersProvider.notifier).clear();
-    final stopped = await _release();
-    if (!_current(session)) return;
-    final message = error ?? stopped;
-    state = message == null ? const PipelineIdle() : PipelineError(message);
+    String? message = _micUnconfirmed;
+    try {
+      message = await _release() ?? error;
+    } catch (e) {
+      _log.warning('Listening shutdown failed (${e.runtimeType})');
+    } finally {
+      if (_current(session)) {
+        state = message == null ? const PipelineIdle() : PipelineError(message);
+      }
+    }
+  }
+
+  // A lost platform reply does not tell us whether capture is still running.
+  // Ask the service directly, but never let either channel block the UI.
+  Future<String?> _stopMicrophone() async {
+    try {
+      final result = await _audio.stop().timeout(const Duration(seconds: 2));
+      if (result.isOk) return null;
+    } catch (e) {
+      _log.warning('Microphone stop failed (${e.runtimeType})');
+    }
+    try {
+      final status = await _audio.status().timeout(const Duration(seconds: 1));
+      if (status == 'idle') return null;
+    } catch (e) {
+      _log.warning('Microphone status unavailable (${e.runtimeType})');
+    }
+    return _micUnconfirmed;
+  }
+
+  Future<void> _cleanup(String name, Future<void> Function() close) async {
+    try {
+      await close().timeout(const Duration(seconds: 3));
+    } catch (e) {
+      _log.warning('$name cleanup failed (${e.runtimeType})');
+    }
   }
 
   Future<String?> _release() async {
@@ -389,27 +425,21 @@ class PipelineNotifier extends Notifier<PipelineState> {
     _subscription = null;
     final extractor = _extractor;
     _extractor = null;
+    // Cancelling detaches the listener synchronously. Issue Android's stop
+    // independently of any stream teardown or outstanding native inference.
+    if (sub != null) unawaited(_cleanup('Audio stream', sub.cancel));
+    final stopped = sub == null ? null : _stopMicrophone();
+    unawaited(_cleanup('Speech worker', _speech.dispose));
+    if (extractor != null) unawaited(_cleanup('Gemma', extractor.dispose));
     _ring.clear();
     _window.reset();
     _receivedAudio = false;
     _ticksWithoutAudio = 0;
-    if (!_disposed) ref.read(micLevelProvider.notifier).state = 0;
     _speakers.clear();
-    String? error;
-    if (sub != null) {
-      try {
-        await sub.cancel();
-      } catch (e) {
-        _log.warning('Stream cancellation failed (${e.runtimeType})');
-      }
-      final result = await _audio.stop();
-      if (!result.isOk) {
-        error =
-            'Check Android’s listening notification to confirm the microphone stopped.';
-      }
+    if (!_disposed) {
+      ref.read(micLevelProvider.notifier).state = 0;
+      ref.read(speakersProvider.notifier).clear();
     }
-    await _speech.dispose();
-    if (extractor != null) unawaited(extractor.dispose());
-    return error;
+    return await stopped;
   }
 }

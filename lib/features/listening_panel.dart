@@ -188,6 +188,8 @@ class ListeningPanel extends ConsumerWidget {
               const SizedBox(height: 18),
               if (transfer != null)
                 ModelProgress(transfer, color: mint)
+              else if (state is PipelineStopping)
+                const LinearProgressIndicator(color: mint)
               else
                 Wrap(
                   spacing: 6,

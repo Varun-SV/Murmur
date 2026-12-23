@@ -85,9 +85,13 @@ https://huggingface.co/Pawls2theWall/equivl-ecapa-voxceleb-onnx/blob/4393ad2afd9
 Mirco Ravanelli et al., SpeechBrain: A General-Purpose Speech Toolkit (2021)
 https://arxiv.org/abs/2106.04624
 
-Gemma 3 1B is downloaded directly from Hugging Face by authorized users.
-It is not included in this distribution. For terms and access, see
-https://huggingface.co/litert-community/Gemma3-1B-IT
+Gemma 3 1B IT (gemma3-1b-it-int4.task) is an optional download from a
+public mirror. The APK and GitHub release do not contain Gemma weights.
+Gemma terms of use apply. See https://ai.google.dev/gemma/terms
+Original model: https://huggingface.co/litert-community/Gemma3-1B-IT
+Mirror: https://huggingface.co/nikhil2024/gemma3-1b-it-litert-mirror
+Revision: bad50bc8328170cf6f30336d33a4efe2d6f03eb4
+SHA-256: e3d981c01aeaaac69a84ffa0d4be13281b3176731063f1bea1c9fe6887bd9dee
 
 The following license applies to the ECAPA-TDNN model.
 

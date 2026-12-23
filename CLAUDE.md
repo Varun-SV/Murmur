@@ -313,11 +313,9 @@ cd android && ./gradlew :app:testDebugUnitTest
 Tap **Download models** before starting, or use **Import Whisper** with a local file.
 The Android Internet permission is for user-initiated model downloads only.
 ModelDownload.kt pins GitHub and Hugging Face files by URL, length and SHA-256.
-Keep those assets available across future releases. Settings downloads the speaker
-encoder directly. Gemma needs the user's Hugging Face access and a read token.
-Keep that credential in the native download flow only. Never persist, log or forward
-it to a redirect. Never send speech, prompts or metadata
-from listening sessions. See README.md for individual and offline setup.
+Keep those assets available across future releases. All model downloads are anonymous.
+Use the pinned public Gemma mirror with the original upstream digest. Never request
+credentials or send speech, prompts or metadata from listening sessions. See README.md for individual and offline setup.
 
 ### iOS (requires macOS with Xcode ≥ 15)
 
@@ -370,5 +368,5 @@ flutter run -d <ios-device-udid>
 |---|---|---|
 | 1 | Mic → ring buffer → Whisper → in-memory transcript | Android implementation |
 | 2 | VAD + rule engine + SQLite + notifications + UI | Android implementation |
-| 3 | Optional Gemma and speaker labels | In-app setup available. Verify Gemma with authorized model access on device. |
+| 3 | Optional Gemma and speaker labels | In-app setup available. Verify inference on supported physical devices. |
 | 4 | iOS port | Incomplete, requires macOS and Xcode |

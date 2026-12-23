@@ -21,6 +21,15 @@ final modelManagerProvider = Provider((ref) => ModelManager());
 class ModelManager {
   static const _channel = MethodChannel('com.murmur.models');
 
+  Future<Result<void>> openGemmaTerms() async {
+    try {
+      await _channel.invokeMethod<void>('gemmaTerms');
+      return const Ok(null);
+    } catch (error) {
+      return Err('View the terms at ai.google.dev/gemma/terms', cause: error);
+    }
+  }
+
   Future<Result<String?>> downloadModel(
     ModelType model,
     void Function(int) onProgress,

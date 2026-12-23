@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:murmur/core/result.dart';
 import 'package:murmur/features/listening_panel.dart';
 import 'package:murmur/features/settings/settings_provider.dart';
 import 'package:murmur/services/model_manager.dart';
@@ -94,7 +95,7 @@ class _ModelTile extends ConsumerWidget {
       ModelType.speaker =>
         'Label speakers with ECAPA-TDNN. Labels reset when you stop listening.',
       ModelType.gemma =>
-        'Refine tasks with Gemma 3 1B. Requires Hugging Face access and extra memory.',
+        'Refine tasks with Gemma 3 1B. Downloads from a public mirror without sign-in. Requires extra memory.',
     };
     final text = Theme.of(context).textTheme;
     return Card.outlined(
@@ -190,6 +191,23 @@ class _ModelTile extends ConsumerWidget {
                         enabled ? () => _edit(context, ref, title, path) : null,
                     child: const Text('Set path'),
                   ),
+                  if (model == ModelType.gemma)
+                    TextButton.icon(
+                      onPressed: () async {
+                        final result =
+                            await ref
+                                .read(modelManagerProvider)
+                                .openGemmaTerms();
+                        if (!context.mounted) return;
+                        if (result case Err(:final message)) {
+                          ScaffoldMessenger.of(
+                            context,
+                          ).showSnackBar(SnackBar(content: Text(message)));
+                        }
+                      },
+                      icon: const Icon(Icons.open_in_new, size: 16),
+                      label: const Text('Gemma terms'),
+                    ),
                 ],
               ),
           ],
