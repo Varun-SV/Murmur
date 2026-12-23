@@ -24,7 +24,7 @@ class ReminderDao {
       return Ok(id);
     } catch (e, st) {
       _log.severe('insert failed', e, st);
-      return Err('Failed to insert reminder: $e', cause: e as Object);
+      return Err('Failed to insert reminder: $e', cause: e);
     }
   }
 
@@ -40,7 +40,7 @@ class ReminderDao {
       return Ok(rows.map(Reminder.fromMap).toList());
     } catch (e, st) {
       _log.severe('queryByStatus failed', e, st);
-      return Err('Failed to query reminders: $e', cause: e as Object);
+      return Err('Failed to query reminders: $e', cause: e);
     }
   }
 
@@ -55,23 +55,48 @@ class ReminderDao {
       return Ok(rows.map(Reminder.fromMap).toList());
     } catch (e, st) {
       _log.severe('queryAll failed', e, st);
-      return Err('Failed to query reminders: $e', cause: e as Object);
+      return Err('Failed to query reminders: $e', cause: e);
     }
   }
 
-  Future<Result<void>> updateStatus(int id, ReminderStatus status) async {
+  Future<Result<Reminder?>> find(int id) async {
     try {
       final db = await _db;
-      await db.update(
+      final rows = await db.query(
         'reminders',
-        {'status': status.name},
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      return Ok(rows.isEmpty ? null : Reminder.fromMap(rows.single));
+    } catch (error) {
+      return Err('Could not look up the reminder.', cause: error);
+    }
+  }
+
+  Future<Result<void>> updateStatus(
+    int id,
+    ReminderStatus status, {
+    DateTime? snoozeUntil,
+  }) async {
+    try {
+      final db = await _db;
+      final count = await db.update(
+        'reminders',
+        {
+          'status': status.name,
+          if (snoozeUntil != null)
+            'scheduled_at': snoozeUntil.millisecondsSinceEpoch,
+          if (snoozeUntil != null) 'time_str': null,
+        },
         where: 'id = ?',
         whereArgs: [id],
       );
+      if (count == 0) return const Err('This reminder no longer exists.');
       return const Ok(null);
     } catch (e, st) {
       _log.severe('updateStatus failed', e, st);
-      return Err('Failed to update reminder status: $e', cause: e as Object);
+      return Err('Failed to update reminder status: $e', cause: e);
     }
   }
 
@@ -82,7 +107,7 @@ class ReminderDao {
       return const Ok(null);
     } catch (e, st) {
       _log.severe('delete failed', e, st);
-      return Err('Failed to delete reminder: $e', cause: e as Object);
+      return Err('Failed to delete reminder: $e', cause: e);
     }
   }
 }

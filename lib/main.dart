@@ -17,18 +17,14 @@ void main() async {
     await AndroidAlarmManager.initialize();
   }
 
-  Logger.root.level = Level.ALL;
+  Logger.root.level = kDebugMode ? Level.INFO : Level.WARNING;
   Logger.root.onRecord.listen((rec) {
     debugPrint('[${rec.level.name}] ${rec.loggerName}: ${rec.message}');
-    if (rec.error != null) debugPrint('  error: ${rec.error}');
-    if (rec.stackTrace != null) debugPrint('  stack: ${rec.stackTrace}');
+    // Database and platform errors can include user content.
+    if (rec.error != null) debugPrint('  type: ${rec.error.runtimeType}');
   });
 
   await NotificationService().initialize();
 
-  runApp(
-    const ProviderScope(
-      child: MurmurApp(),
-    ),
-  );
+  runApp(const ProviderScope(child: MurmurApp()));
 }

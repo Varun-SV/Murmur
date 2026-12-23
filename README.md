@@ -1,220 +1,74 @@
 # Murmur
 
-> Always-on ambient reminder engine — transcribes speech on-device, surfaces reminders silently. No audio ever leaves your phone.
+Murmur listens for spoken reminders on Android. Say “Remind me to call the doctor tomorrow at 9 AM” and it can save a reminder and schedule a local notification. Speech recognition runs on your phone with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
 
-[![Flutter](https://img.shields.io/badge/Flutter-%E2%89%A53.22-02569B?logo=flutter)](https://flutter.dev)
-[![Dart](https://img.shields.io/badge/Dart-%E2%89%A53.4-0175C2?logo=dart)](https://dart.dev)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android)](https://developer.android.com)
+## Try it on Android
 
----
+[Download Murmur for Android ARM64](https://github.com/Varun-SV/Murmur/releases/download/v0.2.0/Murmur-0.2.0-arm64.apk) · [All release files and checksums](https://github.com/Varun-SV/Murmur/releases/tag/v0.2.0)
 
-## What is Murmur?
+Use an ARM64 phone running Android 8.0 (API 26) or later. This test build uses a debug signing key.
 
-Murmur runs quietly in the background and listens for things you need to remember. It keeps a rolling 30-second audio buffer in RAM, and every time it detects speech, it transcribes the audio fully on-device using [whisper.cpp](https://github.com/ggerganov/whisper.cpp). It then scans those transcripts for actionable reminders — things like *"remind me to call the doctor tomorrow"* — and schedules a local notification at the right time.
+1. Open the APK to install Murmur. If you have the earlier test build, choose **Update** to keep your reminders and models.
+2. On **Reminders** or **Transcripts**, tap **Download models**. Keep Murmur open while it installs Whisper Base for speech recognition and Silero VAD to skip silence (about 150 MB total). Wait for **Ready to listen**.
+3. Tap **Start listening** and allow microphone access and notifications. Say “Remind me to drink water in five minutes.” Leave listening on for at least 30 seconds plus processing time. Check **Transcripts** and **Reminders**.
+4. Use **Stop listening** in Murmur or the microphone notification. Stopping discards unfinished audio. Removing the app from recent tasks also ends the session.
 
-There is no server, no cloud API, and no account. Every step of the pipeline — voice activity detection, transcription, speaker identification, and reminder extraction — runs entirely on the device. The raw audio buffer is never written to disk.
+Only Whisper is required. Use **Settings** to download models individually, including Silero if you already have Whisper. Cancelling a download leaves previously installed models in place. Retry an interrupted download from the beginning.
 
-**Key features:**
+For offline setup, copy [ggml-base.bin (148 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.2.0/ggml-base.bin) and optionally [silero_vad.onnx (2.3 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.2.0/silero_vad.onnx) to the phone. Tap **Import Whisper** and select the first file. For the second, choose **Settings → Silero VAD → Import**.
 
-- Always-on 30-second rolling audio buffer (RAM only, never persisted)
-- On-device speech-to-text via whisper.cpp — no STT API calls
-- Voice activity detection via Silero VAD (ONNX) to skip silent segments
-- Speaker diarization via ECAPA-TDNN embeddings — reminders are attributed per speaker
-- Two-stage reminder extraction: fast regex rule engine + optional Gemma LLM for complex phrasing
-- Local notifications and alarm scheduling — no internet required
-- Supports all languages Whisper supports (language is auto-detected per segment)
+You can switch apps while listening. Keep the listening notification enabled. Android can end a session if it reclaims the app process. Opening the app or rebooting the phone does not turn the microphone back on.
 
----
+## What to expect
 
-## Privacy
+- Processing runs in 30-second windows. Each window can contain several sentences. An utterance split across windows can be missed. If inference falls behind, the buffer retains the most recent 30 seconds.
+- The rules cover English, Hindi, Spanish, French, Japanese, Malayalam and Bengali with varying coverage. Whisper can recognize additional languages. Automatic time parsing currently targets English.
+- Try “Remind me in ten minutes to check the oven”, “I need to send the report by 5 PM” or “Don't forget to call Pat on Friday at noon”. A bare “tomorrow” means 9 AM local time. A weekday without a time uses midnight. A time of day without a date uses the next occurrence.
+- A reminder without a recognized future time produces an immediate notification. Check the saved task and time, especially for indirect phrases. **Snooze 15m** changes the saved time. **Confirm** and **Dismiss** close the reminder and cancel its alert.
+- Give Murmur **Alarms & reminders** access in Android settings for exact alarms. Without that access, Murmur requests inexact delivery and Android may delay the notification.
 
-Murmur is built around a hard privacy contract:
+## Privacy and models
 
-| Guarantee | How it's enforced |
-|---|---|
-| Audio never sent over the network | No networking package (`http`, `dio`, etc.) is in the dependency tree |
-| Raw PCM never written to disk | The ring buffer lives in a Dart `Float32List` in RAM; only transcripts reach SQLite |
-| Inference runs on-device | Whisper (FFI), VAD (ONNX), speaker encoder (ONNX), and Gemma (MediaPipe) all run locally |
-| Foreground service required | Android mandates a visible notification while the mic is active — Murmur won't silently record |
+The Android APK uses Internet access only for model downloads you start. A download contacts GitHub and its file host over HTTPS. Murmur checks each file's size and SHA-256 before installing it in private storage. Stop listening before changing models.
 
-These constraints are non-negotiable and are enforced at the architecture level.
+Listening, transcription, scheduling and reminders work offline. There is no account or cloud speech service. Audio stays in memory. The app keeps up to 100 recent transcript entries in memory and lets you clear them. It stores extracted reminders, time, language, confidence and an optional session speaker label in local SQLite. New reminders do not store the full conversation. Android app backup is disabled. Notification text may be visible on the lock screen according to your device settings.
 
----
+Model import copies a local file into private app storage without broad file access. Use **Replace** to change a model. **Set path** is an advanced option for files already readable by the app. Android may restrict direct paths under `/sdcard/Download`. Optional features turn on when their models are installed. Speaker labels and Gemma require separately supplied compatible files.
 
-## How It Works
+| Optional feature | Compatible model | Behavior |
+| --- | --- | --- |
+| Silence filtering | Silero VAD v5/v6 ONNX with `input`, `state`, `sr` | Skips windows below the speech threshold |
+| Speaker labels | ECAPA-TDNN ONNX with one float32 input shaped `[1,80,T]` and a 192-value output | Assigns one label per window. Overlapping voices are not separated. The registry resets on Stop. |
+| Task refinement | Android MediaPipe Tasks GenAI compatible Gemma model | Loads on a dedicated worker after a rule match. Releases after 60 idle seconds. Requires additional RAM and storage. |
 
-```
-Mic (AudioRecord, 16 kHz mono int16)
-  └─→ PCM frames via EventChannel (200 ms chunks)
-        └─→ RingBuffer (30 s, RAM only)
-              └─→ [flush every 30 s] → Silero VAD
-                    ├─ silent  → discard, loop
-                    └─ speech  → Whisper (Dart Isolate, ~3–8 s)
-                                   → transcript + language code
-                                   → ECAPA-TDNN speaker encoder (same Isolate)
-                                       → speaker_id via cosine clustering
-                                   → Rule engine (regex, synchronous)
-                                       ├─ no match → discard
-                                       └─ match    → Gemma LLM extractor (MediaPipe Isolate)
-                                                        → Reminder { task, scheduledAt, speakerId, language }
-                                                        → SQLite (ReminderDao)
-                                                        → Local notification
-```
+If an optional model is unavailable Murmur falls back to the remaining features. The **Reminders** and **Transcripts** screens show warnings for missing optional features. Use trusted model files compatible with the runtimes above.
 
-Whisper and the speaker encoder share one long-lived Dart Isolate. Gemma runs on a separate Isolate managed by MediaPipe and is loaded lazily on first use, then released after 60 seconds of idle time.
+## Build from source
 
----
+The tested toolchain uses Flutter 3.35.7, Dart 3.9.2, JDK 17 or 21, Android SDK 36, NDK 27.0.12077973 and CMake 3.22.1. Install the SDK components through Android Studio and accept their licenses. The Gradle build compiles the pinned whisper.cpp submodule and packages the bridge automatically.
 
-## Getting Started (End Users)
-
-### Requirements
-
-- Android device running Android 8.0 (API 26) or later
-- ~500 MB of free storage for model files
-- A debug or release APK (see [Build Commands](#build-commands) or ask a developer for a build)
-
-### Model Files
-
-Murmur requires two model files that are not bundled in the APK:
-
-| Model | File | Download |
-|---|---|---|
-| Whisper base (speech-to-text) | `ggml-base.bin` (~150 MB) | [HuggingFace — ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp/tree/main) |
-| Gemma 2B IT (reminder extraction) | `gemma-2b-it-cpu-int8.bin` (~2 GB) | MediaPipe model gallery or Google AI Edge |
-
-After installing the APK:
-
-1. Copy the model files to your device (via ADB, Files app, or USB).
-2. Open Murmur → **Settings**.
-3. Set the **Whisper model path** and **Gemma model path** to wherever you placed the files (e.g. `/sdcard/Download/ggml-base.bin`).
-4. Tap **Start Listening** on the main screen.
-
-Murmur will begin transcribing and surfacing reminders as notifications.
-
----
-
-## Developer Setup
-
-### Prerequisites
-
-- Flutter ≥ 3.22 and Dart ≥ 3.4 ([install guide](https://docs.flutter.dev/get-started/install))
-- Android NDK (r25c or later) — install via Android Studio → SDK Manager → SDK Tools
-- CMake 3.22+ (bundled with the NDK or installable via SDK Manager)
-- A connected Android device or emulator (API 26+)
-
-### 1. Clone and initialise submodules
-
-```bash
-git clone https://github.com/varun-sv/murmur.git
-cd murmur
+```sh
+git clone --recurse-submodules https://github.com/Varun-SV/Murmur.git
+cd Murmur
+# Also works when a previous clone skipped submodules
 git submodule update --init native/whisper_cpp
-```
-
-### 2. Build the native bridge library
-
-```bash
-cmake -B build/android-arm64 \
-  -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
-  -DANDROID_ABI=arm64-v8a \
-  -DANDROID_PLATFORM=android-21 \
-  -DCMAKE_BUILD_TYPE=Release \
-  native/
-cmake --build build/android-arm64 --target murmur_bridge -j$(nproc)
-
-mkdir -p android/app/src/main/jniLibs/arm64-v8a
-cp build/android-arm64/libmurmur_bridge.so android/app/src/main/jniLibs/arm64-v8a/
-```
-
-### 3. Install Flutter dependencies
-
-```bash
 flutter pub get
+flutter analyze
+flutter test
+flutter build apk --release --target-platform android-arm64 --split-per-abi
 ```
 
-### 4. Push the Whisper model to your device
+The output is `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`. Configure a private release signing key for production. For an Android emulator, build with `flutter build apk --debug` and use `adb install -r build/app/outputs/flutter-apk/app-debug.apk`. After building, run the Android model integrity tests from `android/` with `./gradlew :app:testDebugUnitTest`.
 
-```bash
-# Download ggml-base.bin from HuggingFace first, then:
-adb push ggml-base.bin /sdcard/Download/whisper-base.bin
-```
+### Architecture
 
-### 5. Run
+- Android's `MurmurForegroundService` owns the visible notification and `AudioRecord` capture. The Flutter event channel carries mono 16 kHz PCM16.
+- `PipelineNotifier` coordinates the in-memory buffer, the long-lived Whisper and ONNX isolate, session speaker labels and reminder extraction.
+- `RuleEngine` loads `assets/patterns/reminder_patterns.json`. `TimeParser` interprets spoken times. The optional native MediaPipe worker refines matched tasks.
+- Riverpod connects the screens to SQLite, Android AlarmManager and local notifications. The alarm callback looks up the current reminder by ID.
 
-```bash
-flutter run
-```
-
-Set model paths in Settings on first launch.
-
-### iOS
-
-iOS setup requires macOS + Xcode ≥ 15. See the full iOS instructions in [CLAUDE.md](CLAUDE.md#ios-requires-macos-with-xcode--15).
-
----
-
-## Build Commands
-
-```bash
-# Install dependencies
-flutter pub get
-
-# Run on connected device (debug)
-flutter run
-
-# Run with verbose pipeline logging
-flutter run --dart-define=LOG_LEVEL=FINEST
-
-# Build release APK
-flutter build apk --release
-
-# Run unit tests
-flutter test test/unit/
-
-# Regenerate Whisper FFI bindings (after editing native/whisper_bridge.h)
-dart run ffigen --config ffigen.yaml
-```
-
----
-
-## Architecture Overview
-
-The codebase is organised into four layers:
-
-| Layer | Location | Responsibility |
-|---|---|---|
-| **Core** | `lib/core/` | Audio capture, ring buffer, VAD, Whisper FFI, speaker encoder, NLP rule engine |
-| **Data** | `lib/data/` | SQLite database, `ReminderDao`, data models (`Reminder`, `Speaker`) |
-| **Features** | `lib/features/` | Riverpod providers + Flutter screens for transcripts, reminders, speakers, and settings |
-| **Services** | `lib/services/` | Pipeline orchestrator, notification scheduling, LLM extractor, model manager |
-
-State management is [Riverpod](https://riverpod.dev) throughout — no `setState`, no `ChangeNotifier`. Errors are propagated via the sealed `Result<T>` type in `lib/core/result.dart`. Heavy inference (Whisper, ONNX, Gemma) always runs in a Dart Isolate — never on the main isolate.
-
-For a detailed breakdown of conventions, platform channel contracts, and FFI bindings, see [CLAUDE.md](CLAUDE.md).
-
----
-
-## Tech Stack
-
-| Layer | Package / Tool | Version |
-|---|---|---|
-| Framework | Flutter + Dart | ≥ 3.22 / ≥ 3.4 |
-| State management | flutter_riverpod | ^2.5.1 |
-| Background mic | flutter_foreground_task | ^8.x |
-| Audio capture | record | ^5.x |
-| STT | whisper.cpp (git submodule) + Dart FFI | v1.8.4 |
-| FFI code-gen | ffigen | ^9.x |
-| VAD | Silero VAD via flutter_onnxruntime | ^1.x |
-| Speaker encoder | ECAPA-TDNN INT8 via flutter_onnxruntime | ^1.x |
-| LLM extraction | mediapipe_llm_inference | ^0.10.x |
-| Database | sqflite | ^2.3.x |
-| Notifications | flutter_local_notifications | ^17.x |
-| Alarm scheduling | android_alarm_manager_plus | ^4.x |
-| Shared prefs | shared_preferences | ^2.3.x |
-| Timezone | timezone | ^0.9.x |
-
----
+The iOS files are an incomplete port and require a macOS/Xcode build and device validation. See [the engineering notes](CLAUDE.md) for platform contracts.
 
 ## License
 
-MIT © 2026 Varun S V — see [LICENSE](LICENSE) for the full text.
+[MIT](LICENSE) © 2026 Varun S V. See [model sources and license notices](MODEL-LICENSES.txt) for the separate downloads.

@@ -1,0 +1,287 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'package:murmur/features/settings/settings_provider.dart';
+import 'package:murmur/services/model_manager.dart';
+import 'package:murmur/services/pipeline_orchestrator.dart';
+
+Future<void> installModel(
+  BuildContext context,
+  WidgetRef ref,
+  ModelType type, {
+  bool download = false,
+  bool includeVad = false,
+}) async {
+  if (ref.read(pipelineProvider).active) return;
+  final messenger = ScaffoldMessenger.of(context);
+  final message = await ref
+      .read(modelTransferProvider.notifier)
+      .install(type, download: download, includeVad: includeVad);
+  if (message != null && messenger.mounted) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+class ModelProgress extends ConsumerWidget {
+  const ModelProgress(this.transfer, {super.key, this.color});
+
+  final ModelTransfer transfer;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final percent = transfer.percent;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LinearProgressIndicator(
+          color: color,
+          backgroundColor: color?.withValues(alpha: 0.2),
+          value: percent == null ? null : percent / 100,
+          semanticsLabel: transfer.model.label,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        if (percent != null)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$percent% of ${transfer.model.downloadSize}',
+                  style: TextStyle(color: color),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: color),
+                onPressed:
+                    transfer.cancelling
+                        ? null
+                        : () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          final message =
+                              await ref
+                                  .read(modelTransferProvider.notifier)
+                                  .cancel();
+                          if (message != null && messenger.mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(content: Text(message)),
+                            );
+                          }
+                        },
+                child: Text(transfer.cancelling ? 'Cancelling…' : 'Cancel'),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class ListeningPanel extends ConsumerWidget {
+  const ListeningPanel({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(pipelineProvider);
+    final settings = ref.watch(settingsProvider);
+    final transfer = ref.watch(modelTransferProvider);
+    final setup = settings.valueOrNull?.whisperModelPath.isEmpty ?? false;
+    final includeVad = settings.valueOrNull?.vadModelPath.isEmpty ?? false;
+    final recording = state is PipelineRecording;
+    final disabled =
+        !settings.hasValue ||
+        state is PipelineStarting ||
+        state is PipelineStopping;
+    final title = switch (state) {
+      PipelineStarting() => 'Starting…',
+      PipelineStopping() => 'Stopping…',
+      PipelineRecording(busy: true) => 'Transcribing…',
+      PipelineRecording() => 'Listening',
+      _ when transfer != null =>
+        transfer.downloading
+            ? 'Downloading ${transfer.model.label}'
+            : 'Importing ${transfer.model.label}…',
+      PipelineError() => 'Listening stopped',
+      _ when setup => 'Set up listening',
+      _ => 'Ready to listen',
+    };
+    final message = switch (state) {
+      _ when transfer != null => 'Keep Murmur open until setup finishes.',
+      PipelineError(:final message) => message,
+      PipelineRecording(:final warning) when warning != null => warning,
+      PipelineRecording(:final unavailable) when unavailable.isNotEmpty =>
+        'Listening without ${unavailable.join(', ')}. Check Settings.',
+      PipelineRecording() => 'Checking for reminders every 30 seconds.',
+      PipelineStarting() => 'Loading the speech model on this device.',
+      PipelineStopping() => 'Releasing the microphone.',
+      _ when setup && includeVad =>
+        'Get Whisper for transcripts and Silero VAD to skip silence. One download, 150 MB. Works offline after setup.',
+      _ when setup =>
+        'Get Whisper for offline transcripts. One download, 148 MB.',
+      _ => 'Audio stays on this phone and is never saved.',
+    };
+    const mint = Color(0xffb4f2cf);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(18, 8, 18, 16),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(26),
+        gradient: const LinearGradient(
+          colors: [Color(0xff113b34), Color(0xff225948)],
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: CustomPaint(
+        painter: const _Waves(),
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    recording
+                        ? Icons.graphic_eq_rounded
+                        : Icons.mic_none_rounded,
+                    color: mint,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 23,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 7),
+              Text(
+                message,
+                style: const TextStyle(
+                  color: Color(0xffd9ebe3),
+                  fontSize: 14,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 22),
+              if (transfer != null)
+                ModelProgress(transfer, color: mint)
+              else
+                Wrap(
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: mint,
+                        foregroundColor: const Color(0xff10372c),
+                        disabledBackgroundColor: const Color(0xffbcd8cc),
+                        disabledForegroundColor: const Color(0xff36574a),
+                        minimumSize: const Size(0, 48),
+                      ),
+                      onPressed:
+                          disabled
+                              ? null
+                              : () {
+                                final notifier = ref.read(
+                                  pipelineProvider.notifier,
+                                );
+                                if (recording) {
+                                  notifier.stopPipeline();
+                                } else if (setup) {
+                                  installModel(
+                                    context,
+                                    ref,
+                                    ModelType.whisper,
+                                    download: true,
+                                    includeVad: includeVad,
+                                  );
+                                } else {
+                                  notifier.startPipeline();
+                                }
+                              },
+                      icon: Icon(
+                        recording
+                            ? Icons.stop_rounded
+                            : setup
+                            ? Icons.download_rounded
+                            : Icons.mic_rounded,
+                      ),
+                      label: Text(
+                        recording
+                            ? 'Stop listening'
+                            : setup
+                            ? (includeVad
+                                ? 'Download models'
+                                : 'Download Whisper')
+                            : 'Start listening',
+                      ),
+                    ),
+                    if (setup)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(foregroundColor: mint),
+                        onPressed:
+                            disabled
+                                ? null
+                                : () => installModel(
+                                  context,
+                                  ref,
+                                  ModelType.whisper,
+                                ),
+                        icon: const Icon(Icons.folder_open_rounded, size: 19),
+                        label: const Text('Import Whisper'),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Waves extends CustomPainter {
+  const _Waves();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint =
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..color = const Color(0x53acffcc);
+    for (var i = 0; i < 18; i++) {
+      final path = Path();
+      for (var x = 0.0; x <= size.width + 2; x += 2) {
+        final t = x / size.width;
+        final amplitude = math.pow(t, 3) * 42;
+        final y =
+            size.height -
+            7 -
+            i * 2.6 +
+            amplitude * math.sin(t * 14 + i * 0.12 - 5);
+        if (x == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Waves oldDelegate) => false;
+}

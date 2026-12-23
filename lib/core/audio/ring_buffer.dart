@@ -10,8 +10,9 @@ final _log = Logger('RingBuffer');
 /// Default capacity: 30 s × 16 000 samples/s = 480 000 samples (~960 KB).
 class RingBuffer {
   RingBuffer({int capacitySamples = 480000})
-      : _buffer = Int16List(capacitySamples),
-        _capacity = capacitySamples;
+    : assert(capacitySamples > 0),
+      _buffer = Int16List(capacitySamples),
+      _capacity = capacitySamples;
 
   final Int16List _buffer;
   final int _capacity;
@@ -28,18 +29,24 @@ class RingBuffer {
   void write(Uint8List pcmBytes) {
     if (pcmBytes.lengthInBytes.isOdd) {
       _log.warning(
-          'write() received odd byte count (${pcmBytes.lengthInBytes}) — dropping');
+        'write() received odd byte count (${pcmBytes.lengthInBytes}) — dropping',
+      );
       return;
     }
 
-    final samples = Int16List.view(
-      pcmBytes.buffer,
-      pcmBytes.offsetInBytes,
-      pcmBytes.lengthInBytes ~/ 2,
-    );
+    // StandardMessageCodec may return a view at an odd byte offset.
+    final bytes =
+        pcmBytes.offsetInBytes.isEven ? pcmBytes : Uint8List.fromList(pcmBytes);
+    final samples = Int16List.sublistView(bytes);
 
     final n = samples.length;
     if (n == 0) return;
+    if (n >= _capacity) {
+      _buffer.setRange(0, _capacity, samples, n - _capacity);
+      _writeHead = 0;
+      _count = _capacity;
+      return;
+    }
 
     // Two-segment block copy to handle wrap-around efficiently.
     final roomToEnd = _capacity - _writeHead;
@@ -71,8 +78,13 @@ class RingBuffer {
       out.setRange(roomToEnd, _count, _buffer, 0);
     }
 
+    clear();
+    return out;
+  }
+
+  void clear() {
+    _buffer.fillRange(0, _capacity, 0);
     _writeHead = 0;
     _count = 0;
-    return out;
   }
 }

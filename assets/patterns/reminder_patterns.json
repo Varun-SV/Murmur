@@ -1,45 +1,44 @@
 {
   "en": [
     {
-      "pattern": "remind(?:er)?(?:\\s+me)?\\s+to\\s+(.+?)(?:\\s+(?:at|by|on|tomorrow|today|in)\\s+(.+?))?\\s*$",
+      "pattern": "\\bremind\\s+me\\s+((?:in|on|at|by|next|tomorrow|today)\\b.*?)\\s+to\\s+(.+?)\\s*$",
+      "taskGroup": 2,
+      "timeGroup": 1,
+      "note": "remind me in ten minutes to check the oven"
+    },
+    {
+      "pattern": "\\bremind(?:er)?(?:\\s+me)?\\s+to\\s+(.+?)\\s*$",
       "taskGroup": 1,
-      "timeGroup": 2,
       "note": "remind me to call John at 3pm"
     },
     {
-      "pattern": "(?:set\\s+(?:a\\s+)?)?reminder\\s+(?:for\\s+)?(.+?)(?:\\s+(?:at|by|on|tomorrow|today|in)\\s+(.+?))?\\s*$",
+      "pattern": "\\b(?:set\\s+(?:a\\s+)?)?reminder\\s+(?:for\\s+)?(.+?)\\s*$",
       "taskGroup": 1,
-      "timeGroup": 2,
       "note": "set a reminder for the meeting at 10am"
     },
     {
-      "pattern": "don'?t\\s+(?:let\\s+me\\s+)?forget\\s+(?:to\\s+)?(.+?)(?:\\s+(?:at|by|on|tomorrow|today|in)\\s+(.+?))?\\s*$",
+      "pattern": "\\bdon'?t\\s+(?:let\\s+me\\s+)?forget\\s+(?:to\\s+)?(.+?)\\s*$",
       "taskGroup": 1,
-      "timeGroup": 2,
       "note": "don't forget to pick up the kids"
     },
     {
-      "pattern": "(?:i|we)\\s+need\\s+to\\s+(.+?)(?:\\s+(?:at|by|on|tomorrow|today|in)\\s+(.+?))?\\s*$",
+      "pattern": "\\b(?:i|we)\\s+need\\s+to\\s+(.+?)\\s*$",
       "taskGroup": 1,
-      "timeGroup": 2,
       "note": "I need to submit the report by 5pm"
     },
     {
-      "pattern": "(?:i|we)\\s+(?:have\\s+to|must|should)\\s+(.+?)(?:\\s+(?:at|by|on|tomorrow|today|in)\\s+(.+?))?\\s*$",
+      "pattern": "\\b(?:i|we)\\s+(?:have\\s+to|must|should)\\s+(.+?)\\s*$",
       "taskGroup": 1,
-      "timeGroup": 2,
       "note": "we have to leave by 9"
     },
     {
-      "pattern": "(?:make\\s+(?:a\\s+)?note|note\\s+(?:to\\s+self|that))(?:\\s+(?:to\\s+)?)?(.+?)(?:\\s+(?:at|by|on|tomorrow|today|in)\\s+(.+?))?\\s*$",
+      "pattern": "\\b(?:make\\s+(?:a\\s+)?note|note\\s+(?:to\\s+self|that))(?:\\s+(?:to\\s+)?)?(.+?)\\s*$",
       "taskGroup": 1,
-      "timeGroup": 2,
       "note": "make a note to call the dentist"
     },
     {
-      "pattern": "add\\s+(?:a\\s+)?(?:task|to-?do|item)\\s+(?:to\\s+(?:my\\s+)?list\\s+)?(?:to\\s+)?(.+?)(?:\\s+(?:at|by|on|tomorrow|today|in)\\s+(.+?))?\\s*$",
+      "pattern": "\\badd\\s+(?:a\\s+)?(?:task|to-?do|item)\\s+(?:to\\s+(?:my\\s+)?list\\s+)?(?:to\\s+)?(.+?)\\s*$",
       "taskGroup": 1,
-      "timeGroup": 2,
       "note": "add a task to buy groceries"
     }
   ],

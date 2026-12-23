@@ -1,59 +1,86 @@
 package com.murmur.app
 
-import android.content.Context
+import android.app.NotificationManager
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
-class AudioCaptureChannel(private val context: Context) {
-
+class AudioCaptureChannel(private val activity: MainActivity) : EventChannel.StreamHandler {
     companion object {
-        const val METHOD_CHANNEL = "com.murmur.audio/capture"
-        const val EVENT_CHANNEL = "com.murmur.audio/pcm_stream"
+        private const val METHOD_CHANNEL = "com.murmur.audio/capture"
+        private const val EVENT_CHANNEL = "com.murmur.audio/pcm_stream"
 
-        // Written by EventChannel.StreamHandler.onListen, read by MurmurForegroundService.
-        // Both accesses happen on the main thread (EventChannel guarantees this for the
-        // StreamHandler callbacks; MurmurForegroundService posts to main before reading).
-        @Volatile
-        var pcmEventSink: EventChannel.EventSink? = null
+        // Accessed only from the platform thread. The service never owns an Activity.
+        var sink: EventChannel.EventSink? = null
+            private set
+        private var starting: MethodChannel.Result? = null
+
+        fun started() {
+            starting?.success("ok")
+            starting = null
+        }
+
+        fun failed(message: String) {
+            val pending = starting
+            starting = null
+            if (pending != null) pending.error("MIC", message, null)
+            else sink?.error("MIC", message, null)
+        }
+
+        fun stopped() {
+            starting?.error("MIC", "Listening stopped.", null)
+            starting = null
+            sink?.endOfStream()
+            sink = null
+        }
     }
 
-    fun register(flutterEngine: FlutterEngine) {
-        MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            METHOD_CHANNEL,
-        ).setMethodCallHandler { call, result ->
+    fun register(engine: FlutterEngine) {
+        val messenger = engine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, METHOD_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
-                "start" -> {
-                    MurmurForegroundService.start(context)
-                    result.success("ok")
-                }
+                "start" -> activity.startListening(result)
                 "stop" -> {
-                    MurmurForegroundService.stop(context)
+                    MurmurForegroundService.stop(activity)
                     result.success("ok")
                 }
-                "status" -> {
-                    val status = if (MurmurForegroundService.isRunning) "recording" else "idle"
-                    result.success(status)
-                }
+                "status" -> result.success(if (MurmurForegroundService.isRunning) "recording" else "idle")
                 else -> result.notImplemented()
             }
         }
+        EventChannel(messenger, EVENT_CHANNEL).setStreamHandler(this)
+    }
 
-        EventChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            EVENT_CHANNEL,
-        ).setStreamHandler(object : EventChannel.StreamHandler {
-            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
-                // Must be subscribed before calling start() so no PCM frames are lost.
-                pcmEventSink = events
-            }
+    fun start(result: MethodChannel.Result) {
+        val notifications = activity.getSystemService(NotificationManager::class.java)
+        if (!notifications.areNotificationsEnabled() ||
+            notifications.getNotificationChannel(MurmurForegroundService.CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) {
+            result.error("DENIED", "Enable Murmur’s listening notification in Android settings.", null)
+            return
+        }
+        if (sink == null || starting != null) {
+            result.error("MIC", "Audio stream is not ready. Try again.", null)
+            return
+        }
+        starting = result
+        try {
+            MurmurForegroundService.start(activity)
+        } catch (error: RuntimeException) {
+            failed("Open Murmur and allow microphone access to start listening.")
+        }
+    }
 
-            override fun onCancel(arguments: Any?) {
-                // Only clear the reference; the MethodChannel stop() call is the
-                // authoritative trigger for stopping AudioRecord and the service.
-                pcmEventSink = null
-            }
-        })
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+        sink = events
+    }
+
+    override fun onCancel(arguments: Any?) {
+        detach()
+    }
+
+    fun detach() {
+        sink = null
+        stopped()
+        MurmurForegroundService.stop(activity)
     }
 }

@@ -6,17 +6,23 @@ extern "C" {
 
 typedef struct WhisperContext WhisperContext;
 
+#if defined(__GNUC__)
+#define MURMUR_API __attribute__((visibility("default")))
+#else
+#define MURMUR_API
+#endif
+
 /**
  * Load a whisper.cpp GGML model from disk.
  * Returns NULL on failure (file not found, corrupt model, OOM).
  * The caller owns the returned context and must free it with whisper_bridge_free().
  */
-WhisperContext* whisper_bridge_init(const char* model_path);
+MURMUR_API WhisperContext* whisper_bridge_init(const char* model_path);
 
 /**
  * Release all resources held by the context.
  */
-void whisper_bridge_free(WhisperContext* ctx);
+MURMUR_API void whisper_bridge_free(WhisperContext* ctx);
 
 /**
  * Transcribe normalized float32 PCM (16 kHz, mono).
@@ -32,7 +38,7 @@ void whisper_bridge_free(WhisperContext* ctx);
  *         -1  whisper_full() failed
  *         -2  ctx is NULL
  */
-int whisper_bridge_transcribe(
+MURMUR_API int whisper_bridge_transcribe(
     WhisperContext* ctx,
     const float*    pcm_f32,
     int             n_samples,

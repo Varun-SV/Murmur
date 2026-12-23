@@ -48,7 +48,11 @@ class AppDatabase {
     ''');
   }
 
-  static Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+  static Future<void> _onUpgrade(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
     _log.info('Upgrading database from v$oldVersion to v$newVersion');
     // Future migrations go here keyed by version number.
   }

@@ -1,111 +1,110 @@
-// Parses common English time expressions into DateTime values.
-// Returns null for unrecognized strings — never throws.
+/// English times are interpreted in local calendar time. A bare "tomorrow"
+/// means 09:00 the following morning. Relative durations use elapsed time.
 class TimeParser {
   TimeParser._();
 
-  static const _weekdays = {
-    'monday': DateTime.monday,
-    'tuesday': DateTime.tuesday,
-    'wednesday': DateTime.wednesday,
-    'thursday': DateTime.thursday,
-    'friday': DateTime.friday,
-    'saturday': DateTime.saturday,
-    'sunday': DateTime.sunday,
+  static const _days = [
+    'monday',
+    'tuesday',
+    'wednesday',
+    'thursday',
+    'friday',
+    'saturday',
+    'sunday',
+  ];
+  static const _numbers = {
+    'a': 1,
+    'an': 1,
+    'one': 1,
+    'two': 2,
+    'three': 3,
+    'four': 4,
+    'five': 5,
+    'six': 6,
+    'seven': 7,
+    'eight': 8,
+    'nine': 9,
+    'ten': 10,
+    'eleven': 11,
+    'twelve': 12,
+    'fifteen': 15,
+    'twenty': 20,
+    'thirty': 30,
+    'forty-five': 45,
   };
+
+  static final _weekday = RegExp(
+    '^(?:(next|on) )?(${_days.join('|')})(?: (?:at |by )?(.+))?\$',
+  );
+  static final _relative = RegExp(
+    r'^in ([a-z-]+|\d{1,6}) (minutes?|mins?|hours?|hrs?|days?)$',
+  );
+  static final _date = RegExp(r'^(today|tomorrow)(?: (?:at |by )?(.+))?$');
+  static final _clock = RegExp(r'^([a-z]+|\d{1,2})(?::(\d{2}))? *(am|pm)?$');
 
   static DateTime? parse(String timeStr, {DateTime? now}) {
     final base = now ?? DateTime.now();
-    final s = timeStr.trim().toLowerCase();
+    final s = timeStr
+        .trim()
+        .toLowerCase()
+        .replaceAll('.', '')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    DateTime day(int delta, int h, int m) =>
+        base.isUtc
+            ? DateTime.utc(base.year, base.month, base.day + delta, h, m)
+            : DateTime(base.year, base.month, base.day + delta, h, m);
 
-    // "in N minutes" / "in N hours"
-    final inRel = RegExp(r'^in\s+(\d+)\s+(minute|minutes|hour|hours)$').firstMatch(s);
-    if (inRel != null) {
-      final n = int.parse(inRel.group(1)!);
-      final unit = inRel.group(2)!;
-      if (unit.startsWith('minute')) return base.add(Duration(minutes: n));
-      return base.add(Duration(hours: n));
+    final relative = _relative.firstMatch(s);
+    if (relative != null) {
+      final amount = relative.group(1) ?? '';
+      final n = int.tryParse(amount) ?? _numbers[amount];
+      if (n == null || n <= 0) return null;
+      final unit = relative.group(2) ?? '';
+      if (unit.startsWith('m')) return base.add(Duration(minutes: n));
+      if (unit.startsWith('h')) return base.add(Duration(hours: n));
+      return day(n, base.hour, base.minute);
+    }
+    final date = _date.firstMatch(s);
+    if (date != null) {
+      final tomorrow = date.group(1) == 'tomorrow';
+      if (!tomorrow && date.group(2) == null) return null;
+      final t = _time(date.group(2) ?? '9am');
+      return t == null ? null : day(tomorrow ? 1 : 0, t.$1, t.$2);
     }
 
-    // "tomorrow at H[:MM][am|pm]"
-    final tomorrowAt = RegExp(r'^tomorrow\s+at\s+(.+)$').firstMatch(s);
-    if (tomorrowAt != null) {
-      final t = _parseTime(tomorrowAt.group(1)!);
-      if (t != null) {
-        final tomorrow = base.add(const Duration(days: 1));
-        return DateTime(tomorrow.year, tomorrow.month, tomorrow.day, t.$1, t.$2);
+    final weekday = _weekday.firstMatch(s);
+    if (weekday != null) {
+      final t = _time(weekday.group(3) ?? '00:00');
+      if (t == null) return null;
+      var delta =
+          (_days.indexOf(weekday.group(2) ?? '') + 1 - base.weekday) % 7;
+      if (delta == 0 &&
+          (weekday.group(1) == 'next' || !day(0, t.$1, t.$2).isAfter(base))) {
+        delta = 7;
       }
+      return day(delta, t.$1, t.$2);
     }
 
-    // "today at H[:MM][am|pm]"
-    final todayAt = RegExp(r'^today\s+at\s+(.+)$').firstMatch(s);
-    if (todayAt != null) {
-      final t = _parseTime(todayAt.group(1)!);
-      if (t != null) {
-        return DateTime(base.year, base.month, base.day, t.$1, t.$2);
-      }
-    }
-
-    // "next <weekday>"
-    final nextDay = RegExp(r'^next\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$')
-        .firstMatch(s);
-    if (nextDay != null) {
-      return _nextWeekday(base, _weekdays[nextDay.group(1)!]!, skipToday: true);
-    }
-
-    // "on <weekday> at H[:MM][am|pm]"
-    final onDayAt = RegExp(
-            r'^on\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+at\s+(.+)$')
-        .firstMatch(s);
-    if (onDayAt != null) {
-      final t = _parseTime(onDayAt.group(2)!);
-      if (t != null) {
-        final day = _nextWeekday(base, _weekdays[onDayAt.group(1)!]!);
-        return DateTime(day.year, day.month, day.day, t.$1, t.$2);
-      }
-    }
-
-    // "at H[:MM][am|pm]" — advance to tomorrow if already past
-    final atTime = RegExp(r'^at\s+(.+)$').firstMatch(s);
-    if (atTime != null) {
-      final t = _parseTime(atTime.group(1)!);
-      if (t != null) {
-        var candidate = DateTime(base.year, base.month, base.day, t.$1, t.$2);
-        if (!candidate.isAfter(base)) {
-          candidate = candidate.add(const Duration(days: 1));
-        }
-        return candidate;
-      }
-    }
-
-    return null;
+    final clock = _time(s.replaceFirst(RegExp(r'^(at|by) '), ''));
+    if (clock == null) return null;
+    final today = day(0, clock.$1, clock.$2);
+    return today.isAfter(base) ? today : day(1, clock.$1, clock.$2);
   }
 
-  // Returns (hour24, minute) or null.
-  static (int, int)? _parseTime(String s) {
-    // Matches: 3, 3pm, 3:45, 3:45pm, 3:45 pm
-    final m = RegExp(r'^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$').firstMatch(s.trim());
-    if (m == null) return null;
-
-    var hour = int.parse(m.group(1)!);
-    final minute = m.group(2) != null ? int.parse(m.group(2)!) : 0;
-    final meridiem = m.group(3);
-
-    if (meridiem == 'pm' && hour != 12) hour += 12;
-    if (meridiem == 'am' && hour == 12) hour = 0;
-
-    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
-    return (hour, minute);
-  }
-
-  static DateTime _nextWeekday(DateTime from, int weekday, {bool skipToday = false}) {
-    var d = from.add(const Duration(days: 1));
-    if (!skipToday) {
-      // Allow same day if not yet past
-      d = from;
+  static (int, int)? _time(String s) {
+    if (s == 'noon') return (12, 0);
+    if (s == 'midnight') return (0, 0);
+    final clock = _clock.firstMatch(s);
+    if (clock == null) return null;
+    final raw = clock.group(1) ?? '';
+    final hour = int.tryParse(raw) ?? _numbers[raw];
+    final minute = int.tryParse(clock.group(2) ?? '0') ?? 0;
+    final meridiem = clock.group(3);
+    if (hour == null || hour > 23 || minute > 59 || raw == 'a' || raw == 'an') {
+      return null;
     }
-    while (d.weekday != weekday) {
-      d = d.add(const Duration(days: 1));
-    }
-    return DateTime(d.year, d.month, d.day);
+    if (meridiem == null) return (hour, minute);
+    if (hour < 1 || hour > 12) return null;
+    return (hour % 12 + (meridiem == 'pm' ? 12 : 0), minute);
   }
 }

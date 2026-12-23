@@ -2,135 +2,101 @@ import 'package:flutter/material.dart';
 
 import 'package:murmur/data/models/reminder.dart';
 
+String statusLabel(ReminderStatus status) => switch (status) {
+  ReminderStatus.pending => 'Pending',
+  ReminderStatus.snoozed => 'Snoozed',
+  ReminderStatus.confirmed => 'Confirmed',
+  ReminderStatus.dismissed => 'Dismissed',
+};
+
 class ReminderCard extends StatelessWidget {
   const ReminderCard({
     super.key,
     required this.reminder,
-    required this.onConfirm,
-    required this.onDismiss,
-    required this.onSnooze,
+    required this.onAction,
   });
 
   final Reminder reminder;
-  final VoidCallback onConfirm;
-  final VoidCallback onDismiss;
-  final VoidCallback onSnooze;
+  final ValueChanged<ReminderStatus> onAction;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDone = reminder.status == ReminderStatus.confirmed ||
-        reminder.status == ReminderStatus.dismissed;
-
-    Color? cardColor;
-    switch (reminder.status) {
-      case ReminderStatus.confirmed:
-        cardColor = theme.colorScheme.primaryContainer.withOpacity(0.3);
-      case ReminderStatus.dismissed:
-        cardColor = theme.colorScheme.surfaceContainerHighest;
-      case ReminderStatus.snoozed:
-        cardColor = theme.colorScheme.secondaryContainer.withOpacity(0.3);
-      default:
-        cardColor = null;
-    }
-
-    return Card(
-      color: cardColor,
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    final active =
+        reminder.status == ReminderStatus.pending ||
+        reminder.status == ReminderStatus.snoozed;
+    final when = reminder.scheduledAt;
+    return Card.outlined(
+      margin: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    reminder.task,
-                    style: theme.textTheme.titleMedium,
-                  ),
-                ),
-                Chip(
-                  label: Text(
-                    reminder.language.toUpperCase(),
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                  padding: EdgeInsets.zero,
-                ),
-              ],
+            Text(
+              [
+                statusLabel(reminder.status),
+                if (reminder.speakerId != 'unknown')
+                  reminder.speakerId.replaceFirst('spk_', 'Speaker '),
+                reminder.language.toUpperCase(),
+              ].join(' · '),
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.primary,
+              ),
             ),
-            if (reminder.timeStr != null) ...[
-              const SizedBox(height: 4),
+            const SizedBox(height: 5),
+            Text(reminder.task, style: theme.textTheme.titleMedium),
+            if (when != null) ...[
+              const SizedBox(height: 6),
               Row(
                 children: [
-                  const Icon(Icons.access_time, size: 14),
-                  const SizedBox(width: 4),
-                  Text(
-                    reminder.scheduledAt != null
-                        ? _formatDateTime(reminder.scheduledAt!)
-                        : reminder.timeStr!,
-                    style: theme.textTheme.bodySmall,
+                  const Icon(Icons.schedule_rounded, size: 16),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _format(context, when),
+                      style: theme.textTheme.bodyMedium,
+                    ),
                   ),
                 ],
               ),
             ],
-            const SizedBox(height: 6),
-            SizedBox(
-              height: 4,
-              child: LinearProgressIndicator(
-                value: reminder.confidence,
-                backgroundColor: theme.colorScheme.surfaceContainerHighest,
-              ),
-            ),
-            if (reminder.transcriptSnippet != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                '"${reminder.transcriptSnippet}"',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(fontStyle: FontStyle.italic),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+            if (active) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    onPressed: () => onAction(ReminderStatus.dismissed),
+                    child: const Text('Dismiss'),
+                  ),
+                  TextButton(
+                    onPressed: () => onAction(ReminderStatus.snoozed),
+                    child: const Text('Snooze 15m'),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: () => onAction(ReminderStatus.confirmed),
+                    child: const Text('Confirm'),
+                  ),
+                ],
               ),
             ],
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                OutlinedButton(
-                  onPressed: isDone ? null : onDismiss,
-                  child: const Text('Dismiss'),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: isDone ? null : onSnooze,
-                  child: const Text('Snooze 15m'),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: isDone ? null : onConfirm,
-                  child: const Text('Confirm'),
-                ),
-              ],
-            ),
           ],
         ),
       ),
     );
   }
 
-  String _formatDateTime(DateTime dt) {
+  String _format(BuildContext context, DateTime time) {
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final isToday = dt.year == now.year &&
-        dt.month == now.month &&
-        dt.day == now.day;
-    final isTomorrow =
-        dt.difference(today).inDays == 1;
-
-    final timeStr =
-        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-    if (isToday) return 'Today at $timeStr';
-    if (isTomorrow) return 'Tomorrow at $timeStr';
-    return '${dt.day}/${dt.month} at $timeStr';
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    final date =
+        DateUtils.isSameDay(now, time)
+            ? 'Today'
+            : DateUtils.isSameDay(tomorrow, time)
+            ? 'Tomorrow'
+            : MaterialLocalizations.of(context).formatMediumDate(time);
+    return '$date at ${TimeOfDay.fromDateTime(time).format(context)}';
   }
 }

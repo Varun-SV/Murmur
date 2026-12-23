@@ -1,247 +1,238 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:murmur/core/result.dart';
+import 'package:murmur/features/listening_panel.dart';
 import 'package:murmur/features/settings/settings_provider.dart';
 import 'package:murmur/services/model_manager.dart';
+import 'package:murmur/services/pipeline_orchestrator.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final asyncSettings = ref.watch(settingsProvider);
-
+    final settings = ref.watch(settingsProvider);
+    final active = ref.watch(pipelineProvider).active;
+    final transfer = ref.watch(modelTransferProvider);
+    final enabled = !active && transfer == null;
+    final text = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
-      body: asyncSettings.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Error: $err')),
-        data: (settings) => ListView(
-          children: [
-            const _SectionHeader('VAD (Voice Activity Detection)'),
-            SwitchListTile(
-              title: const Text('Enable VAD'),
-              subtitle: const Text('Skip silent audio segments before transcribing'),
-              value: settings.vadEnabled,
-              onChanged: (v) =>
-                  ref.read(settingsProvider.notifier).setVadEnabled(v),
-            ),
-            ListTile(
-              title: const Text('VAD Threshold'),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      body: SafeArea(
+        top: false,
+        child: settings.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error:
+              (_, __) => Center(
+                child: TextButton(
+                  onPressed: () => ref.invalidate(settingsProvider),
+                  child: const Text('Unable to read settings. Retry'),
+                ),
+              ),
+          data:
+              (value) => ListView(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 36),
                 children: [
-                  Slider(
-                    value: settings.vadThreshold,
-                    min: 0.1,
-                    max: 0.9,
-                    divisions: 16,
-                    label: settings.vadThreshold.toStringAsFixed(2),
-                    onChanged: settings.vadEnabled
-                        ? (v) => ref
-                            .read(settingsProvider.notifier)
-                            .setVadThreshold(v)
-                        : null,
-                  ),
                   Text(
-                    'Current: ${settings.vadThreshold.toStringAsFixed(2)}',
-                    style: Theme.of(context).textTheme.bodySmall,
+                    active
+                        ? 'Stop listening to change models.'
+                        : 'Download from GitHub or import your own files. Models stay on this phone and work offline.',
+                    style: text.bodyLarge,
+                  ),
+                  for (final model in ModelType.values) ...[
+                    if (model == ModelType.vad)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 24),
+                        child: Text(
+                          'Optional models',
+                          style: text.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    _ModelTile(
+                      model: model,
+                      settings: value,
+                      enabled: enabled,
+                      transfer: transfer?.model == model ? transfer : null,
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  Text('Notification timing', style: text.titleMedium),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'For precise delivery, allow Alarms & reminders in Android settings. Without it, Android may delay alerts.',
                   ),
                 ],
               ),
-              isThreeLine: true,
+        ),
+      ),
+    );
+  }
+}
+
+class _ModelTile extends ConsumerWidget {
+  const _ModelTile({
+    required this.model,
+    required this.settings,
+    required this.enabled,
+    required this.transfer,
+  });
+  final ModelType model;
+  final AppSettings settings;
+  final bool enabled;
+  final ModelTransfer? transfer;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final path = settings.path(model);
+    final title = model.label;
+    final description = switch (model) {
+      ModelType.whisper =>
+        'Transcribe speech with multilingual Whisper Base. Required for listening.',
+      ModelType.vad => 'Skip silent audio before running Whisper.',
+      ModelType.speaker => 'Import an ECAPA-TDNN ONNX model to label speakers.',
+      ModelType.gemma =>
+        'Import a MediaPipe model to refine tasks. Works best on high-memory phones.',
+    };
+    final text = Theme.of(context).textTheme;
+    return Card.outlined(
+      margin: const EdgeInsets.only(top: 14),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: text.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (model != ModelType.whisper)
+                  Switch(
+                    value: settings.enabled(model),
+                    onChanged:
+                        enabled && path.isNotEmpty
+                            ? (value) => ref
+                                .read(settingsProvider.notifier)
+                                .setEnabled(model, value)
+                            : null,
+                  ),
+              ],
             ),
-            const Divider(),
-            const _SectionHeader('Speaker Diarization'),
-            SwitchListTile(
-              title: const Text('Enable speaker encoder'),
-              subtitle: const Text('Identify who is speaking using ECAPA-TDNN'),
-              value: settings.speakerEncoderEnabled,
-              onChanged: (v) =>
-                  ref.read(settingsProvider.notifier).setSpeakerEncoderEnabled(v),
-            ),
-            _ModelPathTile(
-              title: 'Speaker model path',
-              path: settings.speakerModelPath,
-              enabled: settings.speakerEncoderEnabled,
-              onSave: (p) =>
-                  ref.read(settingsProvider.notifier).setSpeakerModelPath(p),
-            ),
-            const Divider(),
-            const _SectionHeader('LLM Extraction'),
-            SwitchListTile(
-              title: const Text('Enable Gemma LLM'),
-              subtitle: const Text('Refine reminder extraction with on-device Gemma'),
-              value: settings.llmEnabled,
-              onChanged: (v) =>
-                  ref.read(settingsProvider.notifier).setLlmEnabled(v),
-            ),
-            _ModelPathTile(
-              title: 'Gemma model path',
-              path: settings.gemmaModelPath,
-              enabled: settings.llmEnabled,
-              onSave: (p) =>
-                  ref.read(settingsProvider.notifier).setGemmaModelPath(p),
-            ),
-            const Divider(),
-            const _SectionHeader('Models'),
-            _ModelPathTile(
-              title: 'Whisper model path',
-              path: settings.whisperModelPath,
-              enabled: true,
-              onSave: (p) =>
-                  ref.read(settingsProvider.notifier).setWhisperModelPath(p),
-            ),
-            const _VadModelTile(),
+            const SizedBox(height: 4),
+            Text(description, style: text.bodyMedium),
+            if (path.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Installed · ${path.split('/').last}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodySmall,
+                ),
+              ),
+            if (model == ModelType.vad && settings.vadEnabled) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Speech threshold  ${settings.vadThreshold.toStringAsFixed(2)}',
+              ),
+              Slider(
+                value: settings.vadThreshold,
+                min: 0.1,
+                max: 0.9,
+                divisions: 16,
+                onChanged:
+                    enabled
+                        ? ref.read(settingsProvider.notifier).setVadThreshold
+                        : null,
+              ),
+            ],
+            if (transfer case final current?)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: ModelProgress(current),
+              )
+            else
+              Wrap(
+                children: [
+                  if (model.downloadSize != null)
+                    FilledButton.tonalIcon(
+                      icon: const Icon(Icons.download_rounded),
+                      onPressed:
+                          enabled
+                              ? () => installModel(
+                                context,
+                                ref,
+                                model,
+                                download: true,
+                              )
+                              : null,
+                      label: Text(
+                        '${path.isEmpty ? 'Download' : 'Redownload'} · ${model.downloadSize}',
+                      ),
+                    ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.folder_open_rounded),
+                    onPressed:
+                        enabled
+                            ? () => installModel(context, ref, model)
+                            : null,
+                    label: Text(path.isEmpty ? 'Import' : 'Replace'),
+                  ),
+                  TextButton(
+                    onPressed:
+                        enabled ? () => _edit(context, ref, title, path) : null,
+                    child: const Text('Set path'),
+                  ),
+                ],
+              ),
           ],
         ),
       ),
     );
   }
-}
 
-/// Tappable model-path tile that opens an edit dialog.
-class _ModelPathTile extends StatelessWidget {
-  const _ModelPathTile({
-    required this.title,
-    required this.path,
-    required this.enabled,
-    required this.onSave,
-  });
-
-  final String title;
-  final String path;
-  final bool enabled;
-  final void Function(String) onSave;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      title: Text(title),
-      subtitle: Text(
-        path,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      enabled: enabled,
-      trailing: enabled ? const Icon(Icons.edit_outlined, size: 18) : null,
-      onTap: enabled ? () => _showEditDialog(context) : null,
-    );
-  }
-
-  Future<void> _showEditDialog(BuildContext context) async {
-    final ctrl = TextEditingController(text: path);
-    final confirmed = await showDialog<bool>(
+  Future<void> _edit(
+    BuildContext context,
+    WidgetRef ref,
+    String title,
+    String path,
+  ) async {
+    var input = path;
+    final value = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Edit $title'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            helperText: 'Full path on device, e.g. /sdcard/Download/…',
-          ),
-          autofocus: true,
-          onSubmitted: (_) => Navigator.pop(ctx, true),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    ctrl.dispose();
-    if (confirmed == true) onSave(ctrl.text.trim());
-  }
-}
-
-/// VAD model download tile with progress indicator and SnackBar feedback.
-class _VadModelTile extends ConsumerStatefulWidget {
-  const _VadModelTile();
-
-  @override
-  ConsumerState<_VadModelTile> createState() => _VadModelTileState();
-}
-
-class _VadModelTileState extends ConsumerState<_VadModelTile> {
-  bool _downloading = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      title: const Text('Silero VAD model'),
-      subtitle: StreamBuilder<double?>(
-        stream: ref.read(modelManagerProvider).downloadProgress,
-        builder: (context, snap) {
-          if (_downloading && snap.hasData && snap.data != null) {
-            final p = snap.data!;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Downloading: ${(p * 100).toStringAsFixed(0)}%'),
-                const SizedBox(height: 4),
-                LinearProgressIndicator(value: p),
-              ],
-            );
-          }
-          return const Text('Tap to download / re-download');
-        },
-      ),
-      trailing: _downloading
-          ? const SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : IconButton(
-              icon: const Icon(Icons.download),
-              tooltip: 'Download VAD model',
-              onPressed: _download,
+      builder:
+          (ctx) => AlertDialog(
+            title: Text('$title model path'),
+            content: TextFormField(
+              initialValue: path,
+              autofocus: true,
+              decoration: const InputDecoration(
+                helperText: 'Use a file Murmur can read.',
+              ),
+              onChanged: (v) => input = v,
+              onFieldSubmitted: (v) => Navigator.pop(ctx, v),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, input),
+                child: const Text('Save'),
+              ),
+            ],
+          ),
     );
-  }
-
-  Future<void> _download() async {
-    setState(() => _downloading = true);
-    final result = await ref.read(modelManagerProvider).getVadModelPath();
-    if (!mounted) return;
-    setState(() => _downloading = false);
-    final messenger = ScaffoldMessenger.of(context);
-    switch (result) {
-      case Ok():
-        messenger.showSnackBar(
-          const SnackBar(content: Text('VAD model ready')),
-        );
-      case Err(:final message):
-        messenger.showSnackBar(
-          SnackBar(content: Text('Download failed: $message')),
-        );
+    if (value != null && context.mounted) {
+      await ref.read(settingsProvider.notifier).setPath(model, value);
     }
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.title);
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-      child: Text(
-        title,
-        style: Theme.of(context)
-            .textTheme
-            .labelLarge
-            ?.copyWith(color: Theme.of(context).colorScheme.primary),
-      ),
-    );
   }
 }

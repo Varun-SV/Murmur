@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 
@@ -15,30 +13,27 @@ class AudioCaptureService {
   static const _methodChannel = MethodChannel('com.murmur.audio/capture');
   static const _eventChannel = EventChannel('com.murmur.audio/pcm_stream');
 
-  Stream<Uint8List>? _pcmStream;
-
   /// Broadcast stream of raw PCM chunks (16 kHz, mono, int16 LE).
   ///
   /// Must be subscribed before [start] is called.
   Stream<Uint8List> get pcmStream {
-    _pcmStream ??= _eventChannel
-        .receiveBroadcastStream()
-        .map((dynamic data) => data as Uint8List);
-    return _pcmStream!;
+    return _eventChannel.receiveBroadcastStream().map(
+      (dynamic data) => data as Uint8List,
+    );
   }
 
   /// Ask the native layer to start AudioRecord and the foreground service.
   Future<Result<void>> start() async {
     try {
       final result = await _methodChannel.invokeMethod<String>('start');
-      if (result == 'ok') {
+      if (result == 'ok' || result == null) {
         _log.info('Audio capture started');
         return const Ok(null);
       }
-      return Err(result ?? 'unknown error from start()');
+      return Err(result);
     } on PlatformException catch (e, st) {
       _log.severe('start() PlatformException', e, st);
-      return Err('PlatformException: ${e.message}', cause: e);
+      return Err(e.message ?? 'Microphone access failed.', cause: e);
     }
   }
 

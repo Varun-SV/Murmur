@@ -1,7 +1,7 @@
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:isolate';
 import 'dart:typed_data';
-import 'dart:ui';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
@@ -14,436 +14,244 @@ import 'package:murmur/core/stt/whisper_ffi.dart';
 
 final _log = Logger('WhisperService');
 
-// ── Value type returned by WhisperService.transcribe() ────────────────────────
-
 class TranscriptResult {
   const TranscriptResult({
     required this.text,
     required this.language,
     required this.confidence,
     this.speakerEmbedding,
+    this.unavailable = const [],
   });
-
   final String text;
-  final String language; // ISO 639-1
-  final double confidence; // [0, 1]
-  final Float32List? speakerEmbedding; // L2-normalised 192-dim, null if encoder not loaded
+  final String language;
+  final double confidence;
+  final Float32List? speakerEmbedding;
+  final List<String> unavailable;
 }
 
-// ── Isolate helpers ───────────────────────────────────────────────────────────
-
-Future<void> _handleVadInit(
-    Map<String, dynamic> req, VadDetector vadDetector) async {
-  final vadModelPath = req['modelPath'] as String;
-  final replyPort = req['replyPort'] as SendPort;
-  final result = await vadDetector.load(vadModelPath);
-  switch (result) {
-    case Ok():
-      replyPort.send({'type': 'ok'});
-    case Err(:final message):
-      replyPort.send({'type': 'error', 'message': message});
-  }
-}
-
-Future<void> _handleSpeakerEncoderInit(
-    Map<String, dynamic> req, SpeakerEncoder speakerEncoder) async {
-  final modelPath = req['modelPath'] as String;
-  final replyPort = req['replyPort'] as SendPort;
-  final result = await speakerEncoder.load(modelPath);
-  switch (result) {
-    case Ok():
-      replyPort.send({'type': 'ok'});
-    case Err(:final message):
-      replyPort.send({'type': 'error', 'message': message});
-  }
-}
-
-Future<void> _handleDetectAndTranscribe(
-  Map<String, dynamic> req,
-  Pointer<WhisperContext> ctxPtr,
-  VadDetector vadDetector,
-  SpeakerEncoder speakerEncoder,
+Future<Result<TranscriptResult?>> _recognize(
+  Pointer<WhisperContext> context,
+  Int16List pcm,
+  double threshold,
+  VadDetector vad,
+  SpeakerEncoder speaker,
 ) async {
-  final pcmF32 = req['pcmData'] as Float32List;
-  final vadThreshold = (req['vadThreshold'] as num?)?.toDouble() ?? 0.5;
-  final replyPort = req['replyPort'] as SendPort;
-
-  if (vadThreshold > 0.0 && vadDetector.isLoaded) {
-    final vadResult = await vadDetector.maxSpeechProbability(pcmF32);
-    switch (vadResult) {
-      case Ok(:final value):
-        if (value < vadThreshold) {
-          replyPort.send({'type': 'silent', 'maxProb': value});
-          return;
-        }
-      case Err(:final message):
-        _log.warning('VAD failed, proceeding without gate: $message');
-    }
+  if (pcm.isEmpty) return const Ok(null);
+  final samples = Float32List(pcm.length);
+  for (var i = 0; i < pcm.length; i++) {
+    samples[i] = pcm[i] / 32768.0;
   }
 
-  await _handleTranscribePcm(pcmF32, ctxPtr, replyPort, speakerEncoder);
-}
-
-Future<void> _handleTranscribePcm(
-  Float32List pcmF32,
-  Pointer<WhisperContext> ctxPtr,
-  SendPort replyPort,
-  SpeakerEncoder speakerEncoder,
-) async {
-  final outText = calloc<Utf8>(4096);
-  final outLang = calloc<Utf8>(16);
-  final outConf = calloc<Float>();
-  Pointer<Float>? pcmPtr;
-
-  try {
-    pcmPtr = calloc<Float>(pcmF32.length);
-    pcmPtr.asTypedList(pcmF32.length).setAll(0, pcmF32);
-
-    final rc = WhisperFfi.instance.transcribe(
-      ctxPtr, pcmPtr, pcmF32.length, outText, outLang, outConf,
-    );
-
-    if (rc == 0) {
-      // Run speaker encoder on the same PCM if loaded.
-      Float32List? embedding;
-      if (speakerEncoder.isLoaded) {
-        final embResult = await speakerEncoder.embed(pcmF32);
-        switch (embResult) {
-          case Ok(:final value):
-            embedding = value;
-          case Err(:final message):
-            _log.warning('Speaker encoder failed: $message');
-        }
-      }
-
-      replyPort.send({
-        'type': 'ok',
-        'text': outText.toDartString(),
-        'lang': outLang.toDartString(),
-        'conf': outConf.value,
-        'embedding': embedding, // Float32List? — null if encoder not loaded
-      });
+  final unavailable = <String>[];
+  if (threshold > 0 && vad.isLoaded) {
+    final result = await vad.maxSpeechProbability(samples, stopAt: threshold);
+    if (result case Ok(:final value)) {
+      if (value < threshold) return const Ok(null);
     } else {
-      replyPort.send({'type': 'error', 'message': 'whisper_bridge_transcribe rc=$rc'});
+      unavailable.add('Silero VAD');
+      await vad.dispose();
     }
-  } catch (e) {
-    replyPort.send({'type': 'error', 'message': 'transcribe exception: $e'});
+  }
+
+  final text = calloc<Uint8>(4096).cast<Utf8>();
+  final lang = calloc<Uint8>(16).cast<Utf8>();
+  final confidence = calloc<Float>();
+  final input = malloc<Float>(samples.length);
+  try {
+    input.asTypedList(samples.length).setAll(0, samples);
+    final rc = WhisperFfi.instance.transcribe(
+      context,
+      input,
+      samples.length,
+      text,
+      lang,
+      confidence,
+    );
+    if (rc != 0) return Err('Whisper transcription failed ($rc).');
+    final transcript = text.toDartString().trim();
+    if (transcript.isEmpty) return const Ok(null);
+
+    Float32List? embedding;
+    if (speaker.isLoaded) {
+      final result = await speaker.embed(samples);
+      if (result case Ok(:final value)) {
+        embedding = value;
+      } else {
+        unavailable.add('Speaker encoder');
+        await speaker.dispose();
+      }
+    }
+    return Ok(
+      TranscriptResult(
+        text: transcript,
+        language: lang.toDartString(),
+        confidence: confidence.value,
+        speakerEmbedding: embedding,
+        unavailable: unavailable,
+      ),
+    );
   } finally {
-    calloc.free(outText);
-    calloc.free(outLang);
-    calloc.free(outConf);
-    if (pcmPtr != null) calloc.free(pcmPtr);
+    calloc.free(text);
+    calloc.free(lang);
+    calloc.free(confidence);
+    malloc.free(input);
   }
 }
 
-// ── Isolate entry point (must be a top-level function) ───────────────────────
+enum _Operation { vad, speaker, transcribe }
 
-void _isolateEntry(Map<String, dynamic> args) {
-  final modelPath = args['modelPath'] as String;
-  final mainPort = args['mainPort'] as SendPort;
-  final rootToken = args['rootIsolateToken'] as RootIsolateToken?;
+typedef _Request = (_Operation, Object, double, SendPort);
 
-  // Required so Flutter plugins (flutter_onnxruntime) work in this isolate.
-  if (rootToken != null) {
-    BackgroundIsolateBinaryMessenger.ensureInitialized(rootToken);
-  }
-
-  Pointer<WhisperContext> ctxPtr;
+Future<void> _worker((String, SendPort, RootIsolateToken?) args) async {
+  final (path, ready, token) = args;
+  final inbox = ReceivePort();
+  final vad = VadDetector();
+  final speaker = SpeakerEncoder();
+  Pointer<WhisperContext> ctx = nullptr;
   try {
     final ffi = WhisperFfi.instance;
-    final modelPathPtr = modelPath.toNativeUtf8();
+    final model = path.toNativeUtf8();
     try {
-      ctxPtr = ffi.init(modelPathPtr);
+      ctx = ffi.init(model);
     } finally {
-      malloc.free(modelPathPtr);
+      malloc.free(model);
     }
-  } catch (e) {
-    mainPort.send({'type': 'error', 'message': 'FFI load failed: $e'});
-    return;
-  }
-
-  if (ctxPtr == nullptr) {
-    mainPort.send({
-      'type': 'error',
-      'message': 'whisper_bridge_init returned null — check model path and file integrity',
-    });
-    return;
-  }
-
-  final requestPort = ReceivePort();
-  mainPort.send({'type': 'ready', 'port': requestPort.sendPort});
-
-  final vadDetector = VadDetector();
-  final speakerEncoder = SpeakerEncoder();
-
-  requestPort.listen((dynamic message) async {
-    if (message == null) {
-      WhisperFfi.instance.free(ctxPtr);
-      vadDetector.dispose();
-      speakerEncoder.dispose();
-      requestPort.close();
+    if (ctx == nullptr) {
+      ready.send('Cannot load Whisper. Import a valid GGML model in Settings.');
       return;
     }
-
-    final req = message as Map<String, dynamic>;
-    final type = req['type'] as String? ?? 'transcribe';
-
-    switch (type) {
-      case 'init_vad':
-        await _handleVadInit(req, vadDetector);
-      case 'init_speaker_encoder':
-        await _handleSpeakerEncoderInit(req, speakerEncoder);
-      case 'detect_and_transcribe':
-        await _handleDetectAndTranscribe(req, ctxPtr, vadDetector, speakerEncoder);
-      case 'transcribe':
-        final pcmF32 = req['pcmData'] as Float32List;
-        final replyPort = req['replyPort'] as SendPort;
-        await _handleTranscribePcm(pcmF32, ctxPtr, replyPort, speakerEncoder);
+    if (token != null) {
+      BackgroundIsolateBinaryMessenger.ensureInitialized(token);
     }
-  });
+    ready.send(inbox.sendPort);
+
+    // Await one request at a time. A stop sentinel must not free an active
+    // context while VAD or the speaker encoder is awaiting a platform reply.
+    await for (final message in inbox) {
+      if (message == null) break;
+      final (operation, data, threshold, reply) = message as _Request;
+      try {
+        final Result<Object?> result = switch (operation) {
+          _Operation.vad => await vad.load(data as String),
+          _Operation.speaker => await speaker.load(data as String),
+          _Operation.transcribe => await _recognize(
+            ctx,
+            data as Int16List,
+            threshold,
+            vad,
+            speaker,
+          ),
+        };
+        switch (result) {
+          case Ok(:final value):
+            reply.send(value);
+          case Err(:final message):
+            reply.send(message);
+        }
+      } catch (error) {
+        reply.send('On-device processing failed (${error.runtimeType}).');
+      }
+    }
+  } catch (error) {
+    ready.send('Cannot initialize the Whisper library (${error.runtimeType}).');
+  } finally {
+    inbox.close();
+    if (ctx != nullptr) WhisperFfi.instance.free(ctx);
+    try {
+      await Future.wait([vad.dispose(), speaker.dispose()]);
+    } finally {
+      // BackgroundIsolateBinaryMessenger keeps a receive port open even
+      // after the inbox closes. Exit only after native resources are freed.
+      Isolate.exit();
+    }
+  }
 }
 
-// ── High-level service ────────────────────────────────────────────────────────
-
 class WhisperService {
-  bool _initialized = false;
-  Isolate? _isolate;
-  SendPort? _isolateSendPort;
+  SendPort? _workerPort;
+  Future<dynamic>? _exit;
 
   Future<Result<void>> initialize(String modelPath) async {
-    if (_initialized) return const Ok(null);
-
-    final mainPort = ReceivePort();
-
+    if (_workerPort != null) return const Ok(null);
+    final ready = ReceivePort();
+    final exit = ReceivePort();
     try {
-      _isolate = await Isolate.spawn(
-        _isolateEntry,
-        {
-          'modelPath': modelPath,
-          'mainPort': mainPort.sendPort,
-          'rootIsolateToken': RootIsolateToken.instance,
-        },
-        errorsAreFatal: false,
+      final isolate = await Isolate.spawn(
+        _worker,
+        (modelPath, ready.sendPort, RootIsolateToken.instance),
+        onExit: exit.sendPort,
+        debugName: 'Murmur speech',
       );
-    } catch (e) {
-      mainPort.close();
-      return Err('Failed to spawn Whisper isolate: $e', cause: e as Object);
+      _exit = exit.first;
+      final response = await ready.first.timeout(
+        const Duration(seconds: 60),
+        onTimeout: () => null,
+      );
+      if (response is! SendPort) {
+        if (response == null) isolate.kill(priority: Isolate.immediate);
+        return Err(response as String? ?? 'Whisper initialization timed out.');
+      }
+      _workerPort = response;
+      return const Ok(null);
+    } catch (error) {
+      exit.close();
+      return Err('Cannot start the speech worker.', cause: error);
+    } finally {
+      ready.close();
     }
-
-    final response = await mainPort.first.timeout(
-      const Duration(seconds: 60),
-      onTimeout: () {
-        mainPort.close();
-        return null;
-      },
-    );
-
-    if (response == null) {
-      _isolate?.kill(priority: Isolate.immediate);
-      _isolate = null;
-      return const Err('Whisper isolate init timed out (60 s)');
-    }
-
-    final msg = response as Map<String, dynamic>;
-    if (msg['type'] == 'error') {
-      _isolate?.kill(priority: Isolate.immediate);
-      _isolate = null;
-      return Err('Whisper init failed: ${msg['message']}');
-    }
-
-    _isolateSendPort = msg['port'] as SendPort;
-    _initialized = true;
-    _log.info('WhisperService ready, model=$modelPath');
-    return const Ok(null);
   }
 
-  /// Initialise the VAD detector inside the Whisper isolate.
-  Future<Result<void>> initVad(String vadModelPath) async {
-    if (!_initialized || _isolateSendPort == null) {
-      return const Err('WhisperService not initialized');
-    }
-
-    final replyPort = ReceivePort();
-    _isolateSendPort!.send({
-      'type': 'init_vad',
-      'modelPath': vadModelPath,
-      'replyPort': replyPort.sendPort,
-    });
-
-    dynamic response;
+  Future<Result<T>> _request<T>(
+    _Operation operation,
+    Object data, [
+    double threshold = 0,
+  ]) async {
+    final port = _workerPort;
+    if (port == null) return const Err('Whisper is not initialized.');
+    final response = ReceivePort();
     try {
-      response = await replyPort.first.timeout(
-        const Duration(seconds: 30),
-        onTimeout: () {
-          replyPort.close();
-          return null;
-        },
-      );
-    } catch (e) {
-      replyPort.close();
-      return Err('initVad() exception: $e', cause: e as Object);
+      port.send((operation, data, threshold, response.sendPort));
+      final value = await response.first.timeout(const Duration(seconds: 90));
+      if (value is String) return Err(value);
+      return Ok(value as T);
+    } catch (error) {
+      return Err('The speech worker did not respond.', cause: error);
+    } finally {
+      response.close();
     }
-
-    if (response == null) return const Err('VAD init timed out');
-
-    final msg = response as Map<String, dynamic>;
-    if (msg['type'] == 'error') return Err('VAD init failed: ${msg['message']}');
-
-    _log.info('VAD detector ready, model=$vadModelPath');
-    return const Ok(null);
   }
 
-  /// Initialise the ECAPA-TDNN speaker encoder inside the Whisper isolate.
-  Future<Result<void>> initSpeakerEncoder(String modelPath) async {
-    if (!_initialized || _isolateSendPort == null) {
-      return const Err('WhisperService not initialized');
-    }
+  Future<Result<void>> initVad(String path) =>
+      _request<void>(_Operation.vad, path);
+  Future<Result<void>> initSpeakerEncoder(String path) =>
+      _request<void>(_Operation.speaker, path);
 
-    final replyPort = ReceivePort();
-    _isolateSendPort!.send({
-      'type': 'init_speaker_encoder',
-      'modelPath': modelPath,
-      'replyPort': replyPort.sendPort,
-    });
-
-    dynamic response;
-    try {
-      response = await replyPort.first.timeout(
-        const Duration(seconds: 30),
-        onTimeout: () {
-          replyPort.close();
-          return null;
-        },
-      );
-    } catch (e) {
-      replyPort.close();
-      return Err('initSpeakerEncoder() exception: $e', cause: e as Object);
-    }
-
-    if (response == null) return const Err('Speaker encoder init timed out');
-
-    final msg = response as Map<String, dynamic>;
-    if (msg['type'] == 'error') {
-      return Err('Speaker encoder init failed: ${msg['message']}');
-    }
-
-    _log.info('Speaker encoder ready, model=$modelPath');
-    return const Ok(null);
-  }
-
-  /// Run VAD then (if speech detected) Whisper + speaker encoding.
-  ///
-  /// Returns [Ok(null)] for silent segments.
-  /// Returns [Ok(TranscriptResult)] for speech; [speakerEmbedding] is non-null
-  /// only when the speaker encoder was previously initialised.
-  /// Set [vadThreshold] to 0.0 to skip VAD and always transcribe.
   Future<Result<TranscriptResult?>> detectAndTranscribe(
     Int16List pcm, {
     double vadThreshold = 0.5,
-  }) async {
-    if (!_initialized || _isolateSendPort == null) {
-      return const Err('WhisperService not initialized');
-    }
+  }) => _request<TranscriptResult?>(_Operation.transcribe, pcm, vadThreshold);
 
-    final pcmF32 = _toFloat32(pcm);
-    final replyPort = ReceivePort();
-
-    _isolateSendPort!.send({
-      'type': 'detect_and_transcribe',
-      'pcmData': pcmF32,
-      'vadThreshold': vadThreshold,
-      'replyPort': replyPort.sendPort,
-    });
-
-    dynamic response;
-    try {
-      response = await replyPort.first.timeout(
-        const Duration(seconds: 30),
-        onTimeout: () {
-          replyPort.close();
-          return null;
-        },
-      );
-    } catch (e) {
-      replyPort.close();
-      return Err('detectAndTranscribe() exception: $e', cause: e as Object);
-    }
-
-    if (response == null) return const Err('detectAndTranscribe timed out (30 s)');
-
-    final msg = response as Map<String, dynamic>;
-    switch (msg['type'] as String) {
-      case 'silent':
-        return const Ok(null);
-      case 'error':
-        return Err('detectAndTranscribe failed: ${msg['message']}');
-      default:
-        return Ok(TranscriptResult(
-          text: (msg['text'] as String).trim(),
-          language: msg['lang'] as String,
-          confidence: (msg['conf'] as num).toDouble(),
-          speakerEmbedding: msg['embedding'] as Float32List?,
-        ));
-    }
-  }
-
-  /// Transcribe without VAD gating (Phase 1 compatibility).
   Future<Result<TranscriptResult>> transcribe(Int16List pcm) async {
-    if (!_initialized || _isolateSendPort == null) {
-      return const Err('WhisperService not initialized');
-    }
-
-    final pcmF32 = _toFloat32(pcm);
-    final replyPort = ReceivePort();
-
-    _isolateSendPort!.send({
-      'type': 'transcribe',
-      'pcmData': pcmF32,
-      'replyPort': replyPort.sendPort,
-    });
-
-    dynamic response;
-    try {
-      response = await replyPort.first.timeout(
-        const Duration(seconds: 30),
-        onTimeout: () {
-          replyPort.close();
-          return null;
-        },
-      );
-    } catch (e) {
-      replyPort.close();
-      return Err('transcribe() exception: $e', cause: e as Object);
-    }
-
-    if (response == null) return const Err('Transcription timed out (30 s)');
-
-    final msg = response as Map<String, dynamic>;
-    if (msg['type'] == 'error') return Err('Transcription failed: ${msg['message']}');
-
-    return Ok(TranscriptResult(
-      text: (msg['text'] as String).trim(),
-      language: msg['lang'] as String,
-      confidence: (msg['conf'] as num).toDouble(),
-    ));
+    final result = await detectAndTranscribe(pcm, vadThreshold: 0);
+    return switch (result) {
+      Err(:final message) => Err(message),
+      Ok(:final value) =>
+        value == null ? const Err('No speech detected.') : Ok(value),
+    };
   }
 
   Future<void> dispose() async {
-    if (!_initialized) return;
-    _log.info('Disposing WhisperService');
-    _isolateSendPort?.send(null);
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    _isolate?.kill(priority: Isolate.immediate);
-    _isolate = null;
-    _isolateSendPort = null;
-    _initialized = false;
-  }
-
-  static Float32List _toFloat32(Int16List pcm) {
-    final f = Float32List(pcm.length);
-    for (var i = 0; i < pcm.length; i++) {
-      f[i] = pcm[i] / 32768.0;
-    }
-    return f;
+    _workerPort?.send(null);
+    _workerPort = null;
+    final exit = _exit;
+    _exit = null;
+    // Native inference cannot be interrupted safely. The worker still consumes
+    // the sentinel and frees its model if shutdown outlasts the UI wait.
+    await exit?.timeout(
+      const Duration(seconds: 2),
+      onTimeout: () {
+        _log.info('Finishing speech worker shutdown in the background.');
+      },
+    );
   }
 }

@@ -6,7 +6,9 @@ import 'package:murmur/core/stt/speaker_registry.dart';
 
 Float32List _unit(List<double> v) {
   var norm = 0.0;
-  for (final x in v) norm += x * x;
+  for (final x in v) {
+    norm += x * x;
+  }
   norm = math.sqrt(norm);
   return Float32List.fromList(v.map((x) => x / norm).toList());
 }
@@ -82,7 +84,9 @@ void main() {
       registry.identify(_unit([1.0, 0.1, 0.0]));
       // Subsequent similar embeddings should match spk_1 and refine centroid.
       for (var i = 0; i < 5; i++) {
-        final (id, isNew) = registry.identify(_unit([1.0, 0.1 + i * 0.01, 0.0]));
+        final (id, isNew) = registry.identify(
+          _unit([1.0, 0.1 + i * 0.01, 0.0]),
+        );
         expect(id, equals('spk_1'));
         expect(isNew, isFalse);
       }

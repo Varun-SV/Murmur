@@ -4,8 +4,9 @@ import 'package:logging/logging.dart';
 
 import 'package:murmur/core/result.dart';
 
-final notificationServiceProvider =
-    Provider<NotificationService>((ref) => NotificationService());
+final notificationServiceProvider = Provider<NotificationService>(
+  (ref) => NotificationService(),
+);
 
 final _log = Logger('NotificationService');
 
@@ -18,8 +19,7 @@ class NotificationService {
 
   Future<Result<void>> initialize() async {
     try {
-      const androidSettings =
-          AndroidInitializationSettings('@mipmap/ic_launcher');
+      const androidSettings = AndroidInitializationSettings('ic_notification');
       const iosSettings = DarwinInitializationSettings(
         requestAlertPermission: true,
         requestBadgePermission: true,
@@ -40,14 +40,15 @@ class NotificationService {
       );
       await _plugin
           .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
+            AndroidFlutterLocalNotificationsPlugin
+          >()
           ?.createNotificationChannel(channel);
 
       _log.info('NotificationService initialized');
       return const Ok(null);
     } catch (e, st) {
       _log.severe('NotificationService init failed', e, st);
-      return Err('NotificationService init failed: $e', cause: e as Object);
+      return Err('NotificationService init failed: $e', cause: e);
     }
   }
 
@@ -69,15 +70,13 @@ class NotificationService {
         iOS: iosDetails,
       );
       await _plugin.show(id, 'Reminder', task, details);
-      _log.info('Showed notification #$id: $task');
+      _log.info('Showed notification #$id');
       return const Ok(null);
     } catch (e, st) {
       _log.severe('showImmediate failed', e, st);
-      return Err('Failed to show notification: $e', cause: e as Object);
+      return Err('Failed to show notification: $e', cause: e);
     }
   }
 
-  void cancel(int id) {
-    _plugin.cancel(id);
-  }
+  Future<void> cancel(int id) => _plugin.cancel(id);
 }

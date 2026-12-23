@@ -46,7 +46,11 @@ class SpeakerRegistry {
     final label = 'Speaker ${_centroids.length + 1}';
     _centroids[newId] = _l2Normalize(embedding);
     _counts[newId] = 1;
-    _speakers[newId] = Speaker(id: newId, label: label, firstSeen: DateTime.now());
+    _speakers[newId] = Speaker(
+      id: newId,
+      label: label,
+      firstSeen: DateTime.now(),
+    );
     _log.info('New speaker: $newId "$label"');
     return (newId, true);
   }

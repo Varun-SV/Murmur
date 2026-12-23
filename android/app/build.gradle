@@ -6,10 +6,11 @@ plugins {
 
 android {
     namespace "com.murmur.app"
-    compileSdk 35
+    compileSdk flutter.compileSdkVersion
     ndkVersion "27.0.12077973"
 
     compileOptions {
+        coreLibraryDesugaringEnabled true
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
@@ -20,16 +21,23 @@ android {
 
     defaultConfig {
         applicationId "com.murmur.app"
-        minSdk 21
+        minSdk 26
         targetSdk 35
         versionCode flutter.versionCode
         versionName flutter.versionName
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                targets "murmur_bridge"
+            }
+        }
     }
 
     buildTypes {
         release {
             signingConfig signingConfigs.debug
             minifyEnabled false
+            shrinkResources false
         }
     }
 
@@ -40,13 +48,33 @@ android {
         }
     }
 
-    sourceSets {
-        main {
-            jniLibs.srcDirs = ["src/main/jniLibs"]
-        }
-    }
+}
+
+dependencies {
+    testImplementation "junit:junit:4.13.2"
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.5"
+    implementation "com.google.mediapipe:tasks-genai:0.10.27"
 }
 
 flutter {
     source "../.."
+}
+
+// Flutter 3.35's Kotlin depfile reader unescapes two backslashes before
+// a space, but its Windows writer emits one. Normalize only generated files
+// on that SDK so a second build also works in paths with spaces.
+if (System.getProperty("os.name").startsWith("Windows") && rootDir.path.contains(" ")) {
+    tasks.configureEach { task ->
+        if (task.name.startsWith("compileFlutterBuild")) {
+            task.doLast {
+                def version = new File(task.flutterRoot, "bin/cache/flutter.version.json")
+                def depfile = new File(task.intermediateDir, "flutter_build.d")
+                if (version.isFile() && version.text.contains('"frameworkVersion": "3.35.') && depfile.isFile()) {
+                    def content = depfile.getText("UTF-8")
+                    def escaped = content.replaceAll(/(?<!\\)\\ /) { '\\\\ ' }
+                    if (escaped != content) depfile.setText(escaped, "UTF-8")
+                }
+            }
+        }
+    }
 }

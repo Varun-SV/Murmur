@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(murmur_whisper CXX)
+project(murmur_whisper C CXX)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 
 # ── whisper.cpp submodule ──────────────────────────────────────────────────
 # Disable everything we don't need to keep the build fast.
@@ -26,8 +29,13 @@ target_include_directories(murmur_bridge PRIVATE
 target_compile_options(murmur_bridge PRIVATE
     -O3
     -fvisibility=hidden
-    $<$<BOOL:${ANDROID}>:-march=armv8-a+simd>   # NEON SIMD on Android arm64 only
 )
+
+# CMake can shorten clang++.exe to CLANG_~1.EXE if the Windows SDK path
+# contains spaces. In that case clang otherwise links as a C driver.
+if(ANDROID AND CMAKE_HOST_WIN32)
+    target_link_options(murmur_bridge PRIVATE --driver-mode=g++)
+endif()
 
 target_link_libraries(murmur_bridge PRIVATE
     whisper   # whisper.cpp static lib from add_subdirectory above

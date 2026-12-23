@@ -71,7 +71,9 @@ void main() {
   group('"on <weekday> at"', () {
     test('on friday at 2:30pm — next Friday from Wed = May 22', () {
       expect(
-          parse('on friday at 2:30pm'), equals(DateTime(2026, 5, 22, 14, 30)));
+        parse('on friday at 2:30pm'),
+        equals(DateTime(2026, 5, 22, 14, 30)),
+      );
     });
   });
 

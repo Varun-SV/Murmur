@@ -30,13 +30,13 @@ Mic (AudioRecord)
                          → speaker_id via cosine clustering
                      → RuleEngine (sync, main isolate OK)
                          ├─ no match → discard
-                         └─ match    → LlmExtractor (MediaPipe, Isolate)
+                         └─ match    → LlmExtractor (optional MediaPipe worker)
                                           → Reminder (task, scheduledAt, speakerId, language)
                                           → ReminderDao.insert()
-                                          → NotificationService.schedule()
+                                          → SchedulerService or immediate local notification
 ```
 
-One Dart Isolate is reused for Whisper + SpeakerEncoder. LlmExtractor runs on a separate isolate managed by MediaPipe.
+One Dart isolate is reused for Whisper, Silero and SpeakerEncoder. LlmExtractor calls a separate Android worker thread that owns MediaPipe.
 
 ---
 
@@ -49,6 +49,8 @@ murmur/
 │       ├── kotlin/com/murmur/app/
 │       │   ├── MainActivity.kt
 │       │   ├── MurmurForegroundService.kt   # mic lifecycle + notification
+│       │   ├── ModelChannel.kt              # private model installation + MediaPipe worker
+│       │   ├── ModelDownload.kt             # fixed HTTPS sources + SHA-256 verification
 │       │   └── AudioCaptureChannel.kt       # MethodChannel + EventChannel impl
 │       └── res/
 ├── native/
@@ -108,15 +110,15 @@ Models live outside the repo. See developer setup below.
 
 | Layer | Package / Tool | Version |
 |---|---|---|
-| Framework | Flutter + Dart | ≥ 3.22 / ≥ 3.4 |
+| Framework | Flutter + Dart | 3.35.7 / 3.9.2 in CI |
 | State management | flutter_riverpod | ^2.5.1 |
-| Background mic | flutter_foreground_task | ^8.x |
-| Audio capture | record | ^5.x |
+| Background mic | MurmurForegroundService (Kotlin) | Android API 26+ |
+| Audio capture | AudioRecord + EventChannel | Android API 26+ |
 | STT | whisper.cpp (git submodule) + custom Dart FFI | v1.8.4 |
 | FFI bindings | ffigen | ^9.x |
 | VAD | Silero VAD via flutter_onnxruntime | ^1.x |
 | Speaker encoder | ECAPA-TDNN (INT8 ONNX) via flutter_onnxruntime | ^1.x |
-| LLM extraction | mediapipe_llm_inference | ^0.10.x |
+| LLM extraction | com.google.mediapipe:tasks-genai (Android) | 0.10.27 |
 | Database | sqflite | ^2.3.x |
 | Notifications | flutter_local_notifications | ^17.x |
 | Alarm scheduling | android_alarm_manager_plus | ^4.x (Android); flutter_local_notifications zonedSchedule (iOS) |
@@ -140,8 +142,8 @@ The platform ↔ Dart boundary is owned by the platform channel implementations 
 ```
 MethodChannel: "com.murmur.audio/capture"
 
-  start()   → void       Starts AudioRecord + foreground service
-  stop()    → void       Stops capture + releases mic
+  start()   → "ok" on Android, null on iOS.       Starts AudioRecord + foreground service
+  stop()    → "ok" on Android, null on iOS.       Stops capture + releases mic
   status()  → String     "recording" | "idle"
 
 EventChannel: "com.murmur.audio/pcm_stream"
@@ -231,7 +233,7 @@ class TranscriptEntry {
 }
 ```
 
-Phase 2 adds `Reminder`, `Speaker`, and the SQLite schema.
+Only extracted reminders are persisted. Transcript history is bounded and speaker embeddings stay in memory.
 
 ---
 
@@ -270,20 +272,21 @@ Prefer non-nullable. Use `?` only when null is meaningful. Never use `!` without
 # Install dependencies
 flutter pub get
 
-# Run on connected Android device (debug)
-flutter run
+# Install on a connected Android device (debug)
+flutter build apk --debug
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
 
 # Build release APK
-flutter build apk --release
+flutter build apk --release --target-platform android-arm64 --split-per-abi
 
 # Regenerate Whisper FFI bindings (after editing whisper_bridge.h)
 dart run ffigen --config ffigen.yaml
 
 # Run all unit tests
-flutter test test/unit/
+flutter test
 
-# Run with verbose pipeline logging
-flutter run --dart-define=LOG_LEVEL=FINEST
+# Inspect debug logs without logging speech or tasks
+adb logcat -s flutter:I WhisperBridge:I
 ```
 
 ---
@@ -296,26 +299,22 @@ flutter run --dart-define=LOG_LEVEL=FINEST
 # 1. Pull the whisper.cpp submodule
 git submodule update --init native/whisper_cpp
 
-# 2. Build libmurmur_bridge.so for Android arm64-v8a (requires Android NDK)
-cmake -B build/android-arm64 \
-  -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
-  -DANDROID_ABI=arm64-v8a \
-  -DANDROID_PLATFORM=android-21 \
-  -DCMAKE_BUILD_TYPE=Release \
-  native/
-cmake --build build/android-arm64 --target murmur_bridge -j$(nproc)
+# 2. Gradle compiles and packages the bridge from native/CMakeLists.txt.
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --release --target-platform android-arm64 --split-per-abi
 
-# 3. Copy the shared library into the Android JNI directory
-mkdir -p android/app/src/main/jniLibs/arm64-v8a
-cp build/android-arm64/libmurmur_bridge.so android/app/src/main/jniLibs/arm64-v8a/
-
-# 4. Download the Whisper base model (~150 MB) and push to the device
-# Download from: https://huggingface.co/ggerganov/whisper.cpp/tree/main
-adb push ggml-base.bin /sdcard/Download/whisper-base.bin
-
-# 5. Run
-flutter run
+# 3. Install the locally signed test APK.
+adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+cd android && ./gradlew :app:testDebugUnitTest
 ```
+
+Tap **Download models** before starting, or use **Import Whisper** with a local file.
+The Android Internet permission is for user-initiated model downloads only.
+ModelDownload.kt pins GitHub release files by name, length and SHA-256. Keep those
+assets available across future releases. Never send speech, prompts or metadata
+from listening sessions. See README.md for individual and offline setup.
 
 ### iOS (requires macOS with Xcode ≥ 15)
 
@@ -366,7 +365,7 @@ flutter run -d <ios-device-udid>
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Mic → ring buffer → Whisper → console transcript | ✅ Done |
-| 2 | VAD + rule engine + SQLite + notifications + basic UI | ✅ Done |
-| 3 | Gemma LLM extraction + speaker diarization | ✅ Done |
-| 4 | Polish + iOS port | ✅ Done |
+| 1 | Mic → ring buffer → Whisper → in-memory transcript | Android implementation |
+| 2 | VAD + rule engine + SQLite + notifications + UI | Android implementation |
+| 3 | Optional Gemma and speaker labels | Needs compatible model and device validation |
+| 4 | iOS port | Incomplete, requires macOS and Xcode |

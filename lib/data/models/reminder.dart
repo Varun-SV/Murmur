@@ -35,9 +35,10 @@ class Reminder {
       id: map['id'] as int?,
       task: map['task'] as String,
       timeStr: map['time_str'] as String?,
-      scheduledAt: scheduledAtMs != null
-          ? DateTime.fromMillisecondsSinceEpoch(scheduledAtMs)
-          : null,
+      scheduledAt:
+          scheduledAtMs != null
+              ? DateTime.fromMillisecondsSinceEpoch(scheduledAtMs)
+              : null,
       speakerId: map['speaker_id'] as String? ?? 'unknown',
       language: map['language'] as String? ?? 'en',
       confidence: (map['confidence'] as num?)?.toDouble() ?? 0.0,

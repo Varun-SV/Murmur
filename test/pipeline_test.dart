@@ -1,0 +1,429 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, PlatformException;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:murmur/app.dart';
+import 'package:murmur/core/audio/audio_capture_service.dart';
+import 'package:murmur/core/result.dart';
+import 'package:murmur/core/stt/whisper_service.dart';
+import 'package:murmur/data/database/reminder_dao.dart';
+import 'package:murmur/data/models/reminder.dart';
+import 'package:murmur/features/reminders/reminders_provider.dart';
+import 'package:murmur/features/settings/settings_provider.dart';
+import 'package:murmur/features/transcript/transcript_provider.dart';
+import 'package:murmur/services/model_manager.dart';
+import 'package:murmur/services/notification_service.dart';
+import 'package:murmur/services/pipeline_orchestrator.dart';
+import 'package:murmur/services/scheduler_service.dart';
+
+class _Audio extends AudioCaptureService {
+  final chunks = StreamController<Uint8List>.broadcast(sync: true);
+  bool denied = false;
+  int stops = 0;
+
+  @override
+  Stream<Uint8List> get pcmStream => chunks.stream;
+
+  @override
+  Future<Result<void>> start() async {
+    expect(
+      chunks.hasListener,
+      isTrue,
+      reason: 'Subscribe before starting the mic',
+    );
+    if (denied) return const Err('Permission denied');
+    chunks.add(Uint8List(6400));
+    return const Ok(null);
+  }
+
+  @override
+  Future<Result<void>> stop() async {
+    stops++;
+    return const Ok(null);
+  }
+}
+
+class _Models extends ModelManager {
+  @override
+  Future<bool> available(String path) async => path == 'whisper.bin';
+
+  @override
+  Future<Result<String?>> importModel(ModelType model) async =>
+      const Ok('whisper.bin');
+}
+
+class _Speech extends WhisperService {
+  Completer<Result<TranscriptResult?>>? waiting;
+  int calls = 0;
+  int disposals = 0;
+  static const sample = TranscriptResult(
+    text:
+        'Good morning! Remind me to call the doctor tomorrow. I need to buy milk.',
+    language: 'en',
+    confidence: 0.92,
+  );
+
+  @override
+  Future<Result<void>> initialize(String modelPath) async => const Ok(null);
+  @override
+  Future<Result<void>> initVad(String path) async => const Err('No model');
+  @override
+  Future<Result<TranscriptResult?>> detectAndTranscribe(
+    Int16List pcm, {
+    double vadThreshold = 0.5,
+  }) async {
+    calls++;
+    expect(pcm.length, 3200);
+    return waiting?.future ?? Future.value(const Ok<TranscriptResult?>(sample));
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposals++;
+  }
+}
+
+class _Store extends ReminderDao {
+  final rows = <Reminder>[];
+  @override
+  Future<Result<int>> insert(Reminder reminder) async {
+    rows.add(reminder.copyWith(id: rows.length + 1));
+    return Ok(rows.length);
+  }
+
+  @override
+  Future<Result<List<Reminder>>> queryAll({int limit = 100}) async =>
+      Ok(rows.toList());
+  @override
+  Future<Result<void>> updateStatus(
+    int id,
+    ReminderStatus status, {
+    DateTime? snoozeUntil,
+  }) async {
+    rows[id - 1] = rows[id - 1].copyWith(
+      status: status,
+      scheduledAt: snoozeUntil,
+    );
+    return const Ok(null);
+  }
+}
+
+class _Scheduler extends SchedulerService {
+  final alarms = <int, DateTime>{};
+  bool fail = false;
+  @override
+  Future<Result<void>> scheduleReminder(
+    int id,
+    String task,
+    DateTime when,
+  ) async {
+    if (fail) return const Err('Scheduling failed');
+    alarms[id] = when;
+    return const Ok(null);
+  }
+
+  @override
+  Future<Result<void>> cancel(int id) async {
+    alarms.remove(id);
+    return const Ok(null);
+  }
+}
+
+class _Notifications extends NotificationService {
+  final shown = <int>{};
+  @override
+  Future<Result<void>> showImmediate(int id, String task) async {
+    shown.add(id);
+    return const Ok(null);
+  }
+
+  @override
+  Future<void> cancel(int id) async {
+    shown.remove(id);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const models = MethodChannel('com.murmur.models');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  late _Audio audio;
+  late _Speech speech;
+  late _Store db;
+  late _Scheduler scheduler;
+  late _Notifications notifications;
+  late ProviderContainer container;
+  late PipelineNotifier pipeline;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({
+      'model_path': 'whisper.bin',
+      'vad_enabled': true,
+    });
+    audio = _Audio();
+    speech = _Speech();
+    db = _Store();
+    scheduler = _Scheduler();
+    notifications = _Notifications();
+    container = ProviderContainer(
+      overrides: [
+        audioCaptureProvider.overrideWithValue(audio),
+        whisperServiceProvider.overrideWithValue(speech),
+        modelManagerProvider.overrideWithValue(_Models()),
+        reminderDaoProvider.overrideWithValue(db),
+        schedulerServiceProvider.overrideWithValue(scheduler),
+        notificationServiceProvider.overrideWithValue(notifications),
+      ],
+    );
+    pipeline = container.read(pipelineProvider.notifier);
+  });
+
+  tearDown(() async {
+    messenger.setMockMethodCallHandler(models, null);
+    await pipeline.stopPipeline();
+    container.dispose();
+    await audio.chunks.close();
+  });
+
+  test(
+    'one audio window saves separate timed and immediate tasks without conversation',
+    () async {
+      await pipeline.startPipeline();
+      expect(container.read(pipelineProvider), isA<PipelineRecording>());
+      await pipeline.processWindow();
+      final now = DateTime.now();
+      final tomorrow = DateTime(now.year, now.month, now.day + 1, 9);
+      expect(scheduler.alarms, {1: tomorrow});
+      expect(notifications.shown, {2});
+      expect(db.rows.map((r) => r.task), ['call the doctor', 'buy milk']);
+      expect(db.rows.every((r) => r.transcriptSnippet == null), isTrue);
+      expect(
+        container.read(transcriptProvider).single.text,
+        _Speech.sample.text,
+      );
+      expect(
+        (container.read(pipelineProvider) as PipelineRecording).unavailable,
+        ['Silero VAD'],
+      );
+      await pipeline.processWindow();
+      expect(speech.calls, 1);
+    },
+  );
+
+  test(
+    'permission denial cancels the stream and releases the worker, then allows retry',
+    () async {
+      audio.denied = true;
+      await pipeline.startPipeline();
+      expect(container.read(pipelineProvider), isA<PipelineError>());
+      expect(audio.chunks.hasListener, isFalse);
+      expect(speech.disposals, 1);
+      audio.denied = false;
+      await pipeline.startPipeline();
+      expect(container.read(pipelineProvider), isA<PipelineRecording>());
+    },
+  );
+
+  test(
+    'stop invalidates a pending result and clears buffered audio before a restart',
+    () async {
+      await pipeline.startPipeline();
+      final pending = Completer<Result<TranscriptResult?>>();
+      speech.waiting = pending;
+      final old = pipeline.processWindow();
+      audio.chunks.add(Uint8List(6400));
+      await pipeline.processWindow();
+      expect(speech.calls, 1);
+      await pipeline.stopPipeline();
+      await pipeline.startPipeline();
+      pending.complete(const Ok(_Speech.sample));
+      await old;
+      expect(db.rows, isEmpty);
+      expect(container.read(transcriptProvider), isEmpty);
+      speech.waiting = null;
+      await pipeline.processWindow();
+      expect(db.rows.length, 2);
+      expect(speech.calls, 2);
+    },
+  );
+
+  test('a native stop or read failure shuts down listening', () async {
+    await pipeline.startPipeline();
+    audio.chunks.addError(StateError('Microphone lost'));
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(pipelineProvider), isA<PipelineError>());
+    expect(audio.chunks.hasListener, isFalse);
+    await pipeline.startPipeline();
+    await audio.chunks.close();
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(pipelineProvider), isA<PipelineIdle>());
+    expect(audio.stops, 2);
+  });
+
+  test(
+    'failed scheduling surfaces a warning, snoozing persists the alarm and finishing cancels it',
+    () async {
+      await pipeline.startPipeline();
+      scheduler.fail = true;
+      await pipeline.processWindow();
+      expect(
+        (container.read(pipelineProvider) as PipelineRecording).warning,
+        isNotNull,
+      );
+      final notifier = container.read(remindersProvider.notifier);
+      const duration = Duration(minutes: 15);
+      expect((await notifier.snooze(db.rows.last, duration)).isOk, isFalse);
+      expect(db.rows.last.status, ReminderStatus.pending);
+      scheduler.fail = false;
+      await notifier.snooze(db.rows.last, duration);
+      expect(db.rows.last.status, ReminderStatus.snoozed);
+      expect(db.rows.last.scheduledAt, scheduler.alarms[2]);
+      expect(notifications.shown, isEmpty);
+      await notifier.finish(2, ReminderStatus.confirmed);
+      expect(scheduler.alarms, isEmpty);
+      expect(db.rows.last.status, ReminderStatus.confirmed);
+    },
+  );
+
+  testWidgets(
+    'one tap from Transcripts installs both models and keeps the mic off',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final requested = <String>[];
+      messenger.setMockMethodCallHandler(models, (call) async {
+        expect(call.method, 'download');
+        requested.add(call.arguments as String);
+        return call.arguments == 'whisper' ? 'whisper.bin' : 'silero_vad.onnx';
+      });
+      await tester.binding.setSurfaceSize(const Size(320, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MurmurApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Transcripts'));
+      await tester.pumpAndSettle();
+      expect(requested, isEmpty);
+      await tester.tap(find.text('Download models'));
+      await tester.pumpAndSettle();
+      expect(requested, ['whisper', 'vad']);
+      expect(find.text('Start listening'), findsOneWidget);
+      expect(audio.chunks.hasListener, isFalse);
+      container.invalidate(settingsProvider);
+      final settings = await container.read(settingsProvider.future);
+      expect(settings.whisperModelPath, 'whisper.bin');
+      expect(settings.vadModelPath, 'silero_vad.onnx');
+      expect(settings.vadEnabled, isTrue);
+    },
+  );
+
+  testWidgets(
+    'cancel a download from Settings without starting the mic or losing the old model',
+    (tester) async {
+      final download = Completer<String?>();
+      messenger.setMockMethodCallHandler(models, (call) async {
+        if (call.method == 'cancelDownload') {
+          download.complete(null);
+          return null;
+        }
+        expect(call.method, 'download');
+        expect(call.arguments, 'whisper');
+        return download.future;
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MurmurApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Redownload · 148 MB'));
+      await tester.pumpAndSettle();
+      await messenger.handlePlatformMessage(
+        models.name,
+        models.codec.encodeMethodCall(const MethodCall('progress', 45)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('45% of 148 MB'), findsOneWidget);
+      await pipeline.startPipeline();
+      expect(audio.chunks.hasListener, isFalse);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(container.read(modelTransferProvider), isNull);
+      expect(
+        container.read(settingsProvider).requireValue.whisperModelPath,
+        'whisper.bin',
+      );
+      expect(find.text('Redownload · 148 MB'), findsOneWidget);
+    },
+  );
+
+  test('retry just Silero after a failed second download', () async {
+    SharedPreferences.setMockInitialValues({});
+    await container.read(settingsProvider.future);
+    var fail = true;
+    final requested = <String>[];
+    messenger.setMockMethodCallHandler(models, (call) async {
+      requested.add(call.arguments as String);
+      if (call.arguments == 'whisper') return 'whisper.bin';
+      if (fail) throw PlatformException(code: 'DOWNLOAD', message: 'Offline');
+      return 'silero_vad.onnx';
+    });
+    final notifier = container.read(modelTransferProvider.notifier);
+    final message = await notifier.install(
+      ModelType.whisper,
+      download: true,
+      includeVad: true,
+    );
+    expect(message, contains('Retry Silero'));
+    expect(
+      container.read(settingsProvider).requireValue.whisperModelPath,
+      'whisper.bin',
+    );
+    expect(container.read(settingsProvider).requireValue.vadEnabled, isFalse);
+    fail = false;
+    await notifier.install(ModelType.vad, download: true);
+    expect(requested, ['whisper', 'vad', 'vad']);
+    expect(container.read(settingsProvider).requireValue.vadEnabled, isTrue);
+  });
+
+  testWidgets('first launch imports a model without opening the microphone', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.binding.setSurfaceSize(const Size(320, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      UncontrolledProviderScope(container: container, child: const MurmurApp()),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Import Whisper'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(settingsProvider).requireValue.whisperModelPath,
+      'whisper.bin',
+    );
+    expect(find.text('Start listening'), findsOneWidget);
+    expect(audio.chunks.hasListener, isFalse);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Whisper'), findsOneWidget);
+    await tester.tap(find.text('Transcripts'));
+    await tester.pumpAndSettle();
+    expect(find.text('No speech transcribed yet.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

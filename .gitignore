@@ -4,10 +4,18 @@
 .flutter-plugins-dependencies
 .packages
 build/
-pubspec.lock
+dist/
 
 # Android generated
 android/.gradle/
+android/.kotlin/
+android/app/.cxx/
+android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+android/gradlew
+android/gradlew.bat
+android/gradle/wrapper/gradle-wrapper.jar
+ios/Flutter/
+ios/Runner/GeneratedPluginRegistrant.*
 android/local.properties
 android/key.properties
 android/app/debug.keystore
@@ -22,6 +30,8 @@ native/whisper_cpp/build/
 # Model files — too large and may have license restrictions
 *.bin
 *.gguf
+*.onnx
+*.task
 *.pt
 
 # IDE

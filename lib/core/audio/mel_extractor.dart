@@ -31,7 +31,7 @@ class MelExtractor {
     final filterbank = _filterbank!;
 
     final nFrames =
-        ((pcm.length - _winSamples) / _hopSamples).floor().clamp(1, 10000) + 1;
+        ((pcm.length - _winSamples) ~/ _hopSamples).clamp(0, 10000) + 1;
 
     // Allocate output: [nMels × nFrames]
     final out = Float32List(_nMels * nFrames);
@@ -54,7 +54,7 @@ class MelExtractor {
       _fft(frame, real, imag);
 
       // Power spectrum (one-sided, DC through Nyquist).
-      final halfSize = _fftSize ~/ 2 + 1;
+      const halfSize = _fftSize ~/ 2 + 1;
       final power = Float64List(halfSize);
       for (var i = 0; i < halfSize; i++) {
         power[i] = real[i] * real[i] + imag[i] * imag[i];
@@ -76,16 +76,20 @@ class MelExtractor {
   }
 
   /// Convenience wrapper: returns [1, nMels, nFrames] for ONNX input.
-  static (Float32List data, int nMels, int nFrames) computeForOnnx(Float32List pcm) {
-    final nFrames =
-        ((pcm.length - _winSamples) / _hopSamples).floor().clamp(1, 10000) + 1;
+  static (Float32List data, int nMels, int nFrames) computeForOnnx(
+    Float32List pcm,
+  ) {
     final data = compute(pcm);
-    return (data, _nMels, nFrames);
+    return (data, _nMels, data.length ~/ _nMels);
   }
 
   // ── Radix-2 Cooley-Tukey FFT (real input, bit-reversal permutation) ─────────
 
-  static void _fft(Float64List signal, Float64List outReal, Float64List outImag) {
+  static void _fft(
+    Float64List signal,
+    Float64List outReal,
+    Float64List outImag,
+  ) {
     final n = signal.length; // must be a power of 2
 
     // Bit-reversal permutation.
@@ -108,8 +112,10 @@ class MelExtractor {
         for (var j = 0; j < halfStep; j++) {
           final uRe = outReal[k + j];
           final uIm = outImag[k + j];
-          final vRe = outReal[k + j + halfStep] * tRe - outImag[k + j + halfStep] * tIm;
-          final vIm = outReal[k + j + halfStep] * tIm + outImag[k + j + halfStep] * tRe;
+          final vRe =
+              outReal[k + j + halfStep] * tRe - outImag[k + j + halfStep] * tIm;
+          final vIm =
+              outReal[k + j + halfStep] * tIm + outImag[k + j + halfStep] * tRe;
           outReal[k + j] = uRe + vRe;
           outImag[k + j] = uIm + vIm;
           outReal[k + j + halfStep] = uRe - vRe;
@@ -150,7 +156,7 @@ class MelExtractor {
   }
 
   static List<Float32List> _makeMelFilterbank() {
-    final halfSize = _fftSize ~/ 2 + 1;
+    const halfSize = _fftSize ~/ 2 + 1;
     final melMin = _hzToMel(_fMin);
     final melMax = _hzToMel(_fMax);
 
@@ -161,9 +167,10 @@ class MelExtractor {
     );
 
     // Convert mel points to FFT bin indices.
-    final binPoints = melPoints
-        .map((m) => (_melToHz(m) / _sampleRate * _fftSize).round())
-        .toList();
+    final binPoints =
+        melPoints
+            .map((m) => (_melToHz(m) / _sampleRate * _fftSize).round())
+            .toList();
 
     final filters = List<Float32List>.generate(_nMels, (m) {
       final filter = Float32List(halfSize);
@@ -183,6 +190,8 @@ class MelExtractor {
     return filters;
   }
 
-  static double _hzToMel(double hz) => 2595.0 * math.log(1.0 + hz / 700.0) / math.log(10.0);
-  static double _melToHz(double mel) => 700.0 * (math.pow(10.0, mel / 2595.0) - 1.0);
+  static double _hzToMel(double hz) =>
+      2595.0 * math.log(1.0 + hz / 700.0) / math.log(10.0);
+  static double _melToHz(double mel) =>
+      700.0 * (math.pow(10.0, mel / 2595.0) - 1.0);
 }

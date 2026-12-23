@@ -1,207 +1,211 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:murmur/core/result.dart';
 import 'package:murmur/data/models/reminder.dart';
+import 'package:murmur/features/listening_panel.dart';
 import 'package:murmur/features/reminders/reminder_card.dart';
 import 'package:murmur/features/reminders/reminders_provider.dart';
 
-const _snoozeDuration = Duration(minutes: 15);
-
-class RemindersScreen extends ConsumerStatefulWidget {
+class RemindersScreen extends ConsumerWidget {
   const RemindersScreen({super.key});
 
   @override
-  ConsumerState<RemindersScreen> createState() => _RemindersScreenState();
-}
-
-class _RemindersScreenState extends ConsumerState<RemindersScreen> {
-  ReminderStatus? _filter; // null = All
-
-  @override
-  Widget build(BuildContext context) {
-    final asyncReminders = ref.watch(remindersProvider);
-
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final reminders = ref.watch(remindersProvider);
+    final filter = ref.watch(reminderFilterProvider);
+    final items =
+        reminders.valueOrNull
+            ?.where((r) => filter == null || r.status == filter)
+            .toList() ??
+        [];
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Reminders'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh',
-            onPressed: () => ref.read(remindersProvider.notifier).refresh(),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          _FilterChips(
-            selected: _filter,
-            onSelected: (status) => setState(() => _filter = status),
-          ),
-          Expanded(
-            child: asyncReminders.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.error_outline, size: 48, color: Colors.red),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Could not load reminders',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      err.toString(),
-                      style: Theme.of(context).textTheme.bodySmall,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () =>
-                          ref.read(remindersProvider.notifier).refresh(),
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              ),
-              data: (reminders) {
-                final filtered = _filter == null
-                    ? reminders
-                    : reminders
-                        .where((r) => r.status == _filter)
-                        .toList();
-
-                if (filtered.isEmpty) {
-                  return _EmptyState(filter: _filter);
-                }
-
-                return ListView.builder(
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) {
-                    final reminder = filtered[index];
-                    return ReminderCard(
-                      reminder: reminder,
-                      onConfirm: () => ref
-                          .read(remindersProvider.notifier)
-                          .confirm(reminder.id!),
-                      onDismiss: () => ref
-                          .read(remindersProvider.notifier)
-                          .dismiss(reminder.id!),
-                      onSnooze: () => ref
-                          .read(remindersProvider.notifier)
-                          .snooze(reminder.id!, _snoozeDuration),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.filter});
-
-  final ReminderStatus? filter;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    final (icon, title, subtitle) = switch (filter) {
-      ReminderStatus.pending => (
-          Icons.notifications_none,
-          'No pending reminders',
-          'Speak naturally — Murmur will pick up reminder phrases.',
-        ),
-      ReminderStatus.confirmed => (
-          Icons.check_circle_outline,
-          'No confirmed reminders',
-          'Confirm reminders to track what you\'ve acted on.',
-        ),
-      ReminderStatus.dismissed => (
-          Icons.do_not_disturb_on_outlined,
-          'No dismissed reminders',
-          'Dismissed reminders will appear here.',
-        ),
-      ReminderStatus.snoozed => (
-          Icons.snooze,
-          'No snoozed reminders',
-          'Snoozed reminders will reappear in 15 minutes.',
-        ),
-      null => (
-          Icons.notifications_active_outlined,
-          'No reminders yet',
-          'Start recording and speak naturally.\nMurmur will detect reminder phrases automatically.',
-        ),
-    };
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        title: Row(
           children: [
-            Icon(icon, size: 64, color: theme.colorScheme.primary.withOpacity(0.4)),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              style: theme.textTheme.titleMedium,
-              textAlign: TextAlign.center,
+            Icon(
+              Icons.graphic_eq_rounded,
+              color: theme.colorScheme.primary,
+              size: 30,
             ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface.withOpacity(0.6),
-              ),
-              textAlign: TextAlign.center,
-            ),
+            const SizedBox(width: 8),
+            const Text('Murmur'),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _FilterChips extends StatelessWidget {
-  const _FilterChips({required this.selected, required this.onSelected});
-
-  final ReminderStatus? selected;
-  final void Function(ReminderStatus?) onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Row(
-        children: [
-          _chip(null, 'All'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.shield_outlined),
+            tooltip: 'Privacy',
+            onPressed:
+                () => showDialog<void>(
+                  context: context,
+                  builder:
+                      (ctx) => AlertDialog(
+                        title: const Text('On this device'),
+                        content: const Text(
+                          'Listening continues in the background until you stop it. Use the app or the Android notification to stop.\n\nAudio stays in memory. Recent transcripts are temporary. Reminders are saved on this phone.\n\nMurmur connects to GitHub only when you choose to download models. Speech processing works offline.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('Close'),
+                          ),
+                        ],
+                      ),
+                ),
+          ),
           const SizedBox(width: 8),
-          _chip(ReminderStatus.pending, 'Pending'),
-          const SizedBox(width: 8),
-          _chip(ReminderStatus.confirmed, 'Confirmed'),
-          const SizedBox(width: 8),
-          _chip(ReminderStatus.dismissed, 'Dismissed'),
-          const SizedBox(width: 8),
-          _chip(ReminderStatus.snoozed, 'Snoozed'),
         ],
       ),
-    );
-  }
-
-  Widget _chip(ReminderStatus? status, String label) {
-    final isSelected = selected == status;
-    return FilterChip(
-      label: Text(label),
-      selected: isSelected,
-      onSelected: (_) => onSelected(isSelected ? null : status),
+      body: SafeArea(
+        top: false,
+        child: RefreshIndicator(
+          onRefresh: () => ref.read(remindersProvider.notifier).refresh(),
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              const SliverToBoxAdapter(child: ListeningPanel()),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                  child: Text(
+                    'Reminders',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Row(
+                    children: [
+                      for (final status in [
+                        null,
+                        ReminderStatus.pending,
+                        ReminderStatus.snoozed,
+                        ReminderStatus.confirmed,
+                        ReminderStatus.dismissed,
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            shape: const StadiumBorder(),
+                            showCheckmark: false,
+                            selectedColor: theme.colorScheme.primary,
+                            labelStyle: TextStyle(
+                              color:
+                                  filter == status
+                                      ? theme.colorScheme.onPrimary
+                                      : theme.colorScheme.onSurface,
+                            ),
+                            selected: filter == status,
+                            onSelected:
+                                (selected) =>
+                                    ref
+                                        .read(reminderFilterProvider.notifier)
+                                        .state = selected ? status : null,
+                            label: Text(
+                              status == null ? 'All' : statusLabel(status),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (reminders.isLoading)
+                const SliverToBoxAdapter(child: LinearProgressIndicator())
+              else if (reminders.hasError)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: TextButton(
+                      onPressed:
+                          () => ref.read(remindersProvider.notifier).refresh(),
+                      child: const Text('Could not load reminders. Retry'),
+                    ),
+                  ),
+                )
+              else if (items.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 32,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.notifications_none_rounded,
+                          size: 44,
+                          color: theme.colorScheme.primary,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          filter == null
+                              ? 'No reminders yet'
+                              : 'No ${filter.name} reminders',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (filter == null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            'Try saying “Remind me to call the doctor tomorrow at 9 AM.”',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              height: 1.45,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.only(top: 10, bottom: 16),
+                  sliver: SliverList.builder(
+                    itemCount: items.length,
+                    itemBuilder: (context, index) {
+                      final reminder = items[index];
+                      return ReminderCard(
+                        reminder: reminder,
+                        onAction: (status) async {
+                          final notifier = ref.read(remindersProvider.notifier);
+                          final id = reminder.id;
+                          if (id == null) return;
+                          final result =
+                              status == ReminderStatus.snoozed
+                                  ? await notifier.snooze(
+                                    reminder,
+                                    const Duration(minutes: 15),
+                                  )
+                                  : await notifier.finish(id, status);
+                          if (context.mounted && result is Err<void>) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(result.message)),
+                            );
+                          }
+                        },
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

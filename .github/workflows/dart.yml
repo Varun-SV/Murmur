@@ -1,4 +1,4 @@
-name: Dart
+name: Android
 
 on:
   push:
@@ -8,17 +8,25 @@ on:
 
 jobs:
   analyze_and_test:
-    name: Analyze & Unit Test
+    name: Analyze, test and build Murmur
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.22.x'
+          flutter-version: '3.35.7'
           channel: 'stable'
           cache: true
 
@@ -28,5 +36,21 @@ jobs:
       - name: Analyze
         run: flutter analyze --fatal-warnings
 
-      - name: Run unit tests
-        run: flutter test test/unit/ --reporter expanded
+      - name: Run unit and widget tests
+        run: flutter test --reporter expanded
+
+      - name: Build Android and the Whisper bridge
+        run: flutter build apk --release --target-platform android-arm64 --split-per-abi
+
+      - name: Test model integrity and cancellation
+        working-directory: android
+        run: bash gradlew :app:testDebugUnitTest --tests com.murmur.app.ModelDownloadTest
+
+      - name: Check Whisper, model downloads and cleartext restrictions
+        run: |
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          unzip -t "$apk" lib/arm64-v8a/libmurmur_bridge.so
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > permissions.txt
+          grep -q android.permission.INTERNET permissions.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml > manifest.txt
+          grep -E 'usesCleartextTraffic.*0x0$' manifest.txt

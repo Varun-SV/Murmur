@@ -19,9 +19,8 @@ extension ResultX<T> on Result<T> {
   R fold<R>({
     required R Function(T value) ok,
     required R Function(String message) err,
-  }) =>
-      switch (this) {
-        Ok(:final value) => ok(value),
-        Err(:final message) => err(message),
-      };
+  }) => switch (this) {
+    Ok(:final value) => ok(value),
+    Err(:final message) => err(message),
+  };
 }

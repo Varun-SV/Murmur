@@ -10,27 +10,29 @@ final class WhisperContext extends Opaque {}
 // ── Native typedef pairs (C types on the left, Dart types on the right) ────
 
 typedef _InitNative = Pointer<WhisperContext> Function(Pointer<Utf8> modelPath);
-typedef _InitDart = Pointer<WhisperContext> Function(Pointer<Utf8> modelPath);
+typedef WhisperInit = Pointer<WhisperContext> Function(Pointer<Utf8> modelPath);
 
 typedef _FreeNative = Void Function(Pointer<WhisperContext> ctx);
-typedef _FreeDart = void Function(Pointer<WhisperContext> ctx);
+typedef WhisperFree = void Function(Pointer<WhisperContext> ctx);
 
-typedef _TranscribeNative = Int32 Function(
-  Pointer<WhisperContext> ctx,
-  Pointer<Float> pcmF32,
-  Int32 nSamples,
-  Pointer<Utf8> outText,
-  Pointer<Utf8> outLang,
-  Pointer<Float> outConfidence,
-);
-typedef _TranscribeDart = int Function(
-  Pointer<WhisperContext> ctx,
-  Pointer<Float> pcmF32,
-  int nSamples,
-  Pointer<Utf8> outText,
-  Pointer<Utf8> outLang,
-  Pointer<Float> outConfidence,
-);
+typedef _TranscribeNative =
+    Int32 Function(
+      Pointer<WhisperContext> ctx,
+      Pointer<Float> pcmF32,
+      Int32 nSamples,
+      Pointer<Utf8> outText,
+      Pointer<Utf8> outLang,
+      Pointer<Float> outConfidence,
+    );
+typedef WhisperTranscribe =
+    int Function(
+      Pointer<WhisperContext> ctx,
+      Pointer<Float> pcmF32,
+      int nSamples,
+      Pointer<Utf8> outText,
+      Pointer<Utf8> outLang,
+      Pointer<Float> outConfidence,
+    );
 
 // ── Public API ───────────────────────────────────────────────────────────────
 
@@ -47,10 +49,11 @@ class WhisperFfi {
     final lib = DynamicLibrary.open(
       Platform.isIOS ? 'libmurmur_bridge.dylib' : 'libmurmur_bridge.so',
     );
-    init = lib.lookupFunction<_InitNative, _InitDart>('whisper_bridge_init');
-    free = lib.lookupFunction<_FreeNative, _FreeDart>('whisper_bridge_free');
-    transcribe =
-        lib.lookupFunction<_TranscribeNative, _TranscribeDart>('whisper_bridge_transcribe');
+    init = lib.lookupFunction<_InitNative, WhisperInit>('whisper_bridge_init');
+    free = lib.lookupFunction<_FreeNative, WhisperFree>('whisper_bridge_free');
+    transcribe = lib.lookupFunction<_TranscribeNative, WhisperTranscribe>(
+      'whisper_bridge_transcribe',
+    );
   }
 
   static WhisperFfi? _instance;
@@ -58,7 +61,7 @@ class WhisperFfi {
   /// Returns the process-wide singleton. Throws if the native library cannot be loaded.
   static WhisperFfi get instance => _instance ??= WhisperFfi._();
 
-  late final _InitDart init;
-  late final _FreeDart free;
-  late final _TranscribeDart transcribe;
+  late final WhisperInit init;
+  late final WhisperFree free;
+  late final WhisperTranscribe transcribe;
 }

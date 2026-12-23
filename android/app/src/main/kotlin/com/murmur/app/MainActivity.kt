@@ -1,43 +1,68 @@
 package com.murmur.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var permissionResult: MethodChannel.Result? = null
+    private lateinit var audio: AudioCaptureChannel
+    private lateinit var models: ModelChannel
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        AudioCaptureChannel(this).register(flutterEngine)
+        audio = AudioCaptureChannel(this)
+        audio.register(flutterEngine)
+        models = ModelChannel(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
-    override fun onResume() {
-        super.onResume()
-        requestRequiredPermissions()
+    fun startListening(result: MethodChannel.Result) {
+        if (models.downloading) {
+            result.error("BUSY", "Finish downloading before listening.", null)
+            return
+        }
+        if (permissionResult != null) {
+            result.error("BUSY", "Waiting for permission.", null)
+            return
+        }
+        val permissions = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            audio.start(result)
+        } else {
+            permissionResult = result
+            requestPermissions(missing.toTypedArray(), 81)
+        }
     }
 
-    private fun requestRequiredPermissions() {
-        val needed = mutableListOf<String>()
-
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            needed.add(Manifest.permission.RECORD_AUDIO)
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 81) return
+        val result = permissionResult ?: return
+        permissionResult = null
+        if (grantResults.isEmpty() || grantResults.any { it != PackageManager.PERMISSION_GRANTED }) {
+            result.error("DENIED", "Allow microphone and notifications in Android settings to start listening.", null)
+        } else {
+            audio.start(result)
         }
+    }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == ModelChannel.PICK_MODEL) {
+            models.onPicked(if (resultCode == RESULT_OK) data?.data else null)
         }
+    }
 
-        if (needed.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, needed.toTypedArray(), 0)
-        }
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        permissionResult = null
+        audio.detach()
+        models.detach()
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 }

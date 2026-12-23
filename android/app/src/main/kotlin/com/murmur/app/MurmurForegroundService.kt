@@ -3,6 +3,7 @@ package com.murmur.app
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -17,26 +18,19 @@ import android.os.Looper
 import android.util.Log
 
 class MurmurForegroundService : Service() {
-
     companion object {
-        private const val TAG = "MurmurForegroundService"
-        private const val NOTIFICATION_ID = 1001
-        private const val CHANNEL_ID = "murmur_mic_channel"
-        private const val SAMPLE_RATE = 16000
-        // 200ms chunks: 16000 samples/s × 0.2s × 2 bytes = 6400 bytes
-        private const val CHUNK_SIZE_BYTES = 6400
+        // Database IDs are positive. Keep this separate from all reminder notifications.
+        private const val NOTIFICATION_ID = -1
+        const val CHANNEL_ID = "murmur_mic_channel"
+        private const val STOP = "com.murmur.app.STOP"
+        private const val RATE = 16000
+        private const val CHUNK = 6400 // 200 ms, mono PCM16
 
-        @Volatile
         var isRunning = false
             private set
 
         fun start(context: Context) {
-            val intent = Intent(context, MurmurForegroundService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(Intent(context, MurmurForegroundService::class.java))
         }
 
         fun stop(context: Context) {
@@ -44,134 +38,110 @@ class MurmurForegroundService : Service() {
         }
     }
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var audioRecord: AudioRecord? = null
-    private var recordingThread: Thread? = null
-
-    @Volatile
-    private var isCapturing = false
+    private val main = Handler(Looper.getMainLooper())
+    private var recorder: AudioRecord? = null
+    private var worker: Thread? = null
+    @Volatile private var capturing = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        createNotificationChannel()
-
-        // startForeground must be called within 5 seconds on Android 12+.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(NOTIFICATION_ID, buildNotification())
+        if (intent?.action == STOP || AudioCaptureChannel.sink == null) {
+            stopCapture()
+            AudioCaptureChannel.stopped()
+            stopSelf()
+            return START_NOT_STICKY
         }
-
-        if (!isCapturing) {
-            startCapture()
+        try {
+            val notification = listeningNotification()
+            if (Build.VERSION.SDK_INT >= 30) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            if (!capturing) startCapture()
+            AudioCaptureChannel.started()
+        } catch (error: RuntimeException) {
+            Log.e("Murmur", "Microphone startup failed", error)
+            stopCapture()
+            AudioCaptureChannel.failed("Cannot open the microphone. Check permissions and try again.")
+            stopSelf()
         }
-
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         stopCapture()
-        isRunning = false
         super.onDestroy()
     }
 
     private fun startCapture() {
-        val minBuf = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(CHUNK_SIZE_BYTES)
-
-        val record = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            minBuf,
-        )
-
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            Log.e(TAG, "AudioRecord failed to initialize")
-            mainHandler.post {
-                AudioCaptureChannel.pcmEventSink?.error(
-                    "AUDIO_INIT_ERROR", "AudioRecord failed to initialize", null,
-                )
-            }
-            stopSelf()
-            return
-        }
-
-        audioRecord = record
-        isCapturing = true
-        isRunning = true
+        val mono = AudioFormat.CHANNEL_IN_MONO
+        val pcm = AudioFormat.ENCODING_PCM_16BIT
+        val minSize = AudioRecord.getMinBufferSize(RATE, mono, pcm)
+        check(minSize > 0)
+        val record = AudioRecord(MediaRecorder.AudioSource.MIC, RATE, mono, pcm, maxOf(minSize, CHUNK * 2))
+        recorder = record
+        check(record.state == AudioRecord.STATE_INITIALIZED)
         record.startRecording()
-
-        recordingThread = Thread({
-            val buf = ByteArray(CHUNK_SIZE_BYTES)
-            while (isCapturing) {
-                val bytesRead = record.read(buf, 0, buf.size)
-                if (bytesRead > 0) {
-                    val chunk = buf.copyOf(bytesRead)
-                    mainHandler.post {
-                        // Null-safe: sink may have been cleared by onCancel.
-                        AudioCaptureChannel.pcmEventSink?.success(chunk)
+        check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        capturing = true
+        isRunning = true
+        worker = Thread({
+            val buffer = ByteArray(CHUNK)
+            try {
+                while (capturing) {
+                    val count = record.read(buffer, 0, CHUNK)
+                    check(count > 0)
+                    val bytes = buffer.copyOf(count)
+                    main.post {
+                        if (capturing) AudioCaptureChannel.sink?.success(bytes)
                     }
-                } else if (bytesRead < 0) {
-                    Log.e(TAG, "AudioRecord.read error: $bytesRead")
-                    mainHandler.post {
-                        AudioCaptureChannel.pcmEventSink?.error(
-                            "AUDIO_READ_ERROR", "AudioRecord.read returned $bytesRead", null,
-                        )
+                }
+            } catch (error: RuntimeException) {
+                main.post {
+                    if (capturing) {
+                        stopCapture()
+                        AudioCaptureChannel.failed("Microphone disconnected. Try starting again.")
+                        stopSelf()
                     }
-                    break
                 }
             }
-            Log.d(TAG, "Recording thread exiting")
-        }, "murmur-audio-capture")
-
-        recordingThread!!.start()
-        Log.i(TAG, "Audio capture started at ${SAMPLE_RATE}Hz mono int16")
+        }, "murmur-audio").also { it.start() }
     }
 
     private fun stopCapture() {
-        isCapturing = false
-        audioRecord?.stop()
-        recordingThread?.join(1000)
-        audioRecord?.release()
-        audioRecord = null
-        recordingThread = null
-        Log.i(TAG, "Audio capture stopped")
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Murmur Listening",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "Shown while Murmur is actively capturing audio"
-                setShowBadge(false)
-            }
-            val mgr = getSystemService(NotificationManager::class.java)
-            mgr.createNotificationChannel(channel)
+        capturing = false
+        isRunning = false
+        val record = recorder ?: return
+        recorder = null
+        try {
+            if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop()
+            worker?.join(1000)
+        } catch (error: Exception) {
+            Log.w("Murmur", "Microphone shutdown interrupted", error)
+        } finally {
+            record.release()
+            worker = null
+            main.removeCallbacksAndMessages(null)
         }
     }
 
-    private fun buildNotification(): Notification {
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-
-        return builder
-            .setContentTitle("Murmur")
-            .setContentText("Listening for reminders…")
+    private fun listeningNotification(): Notification {
+        val channel = NotificationChannel(CHANNEL_ID, "Murmur listening", NotificationManager.IMPORTANCE_LOW)
+        channel.setShowBadge(false)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, MurmurForegroundService::class.java)
+            .setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("Murmur is listening")
+            .setContentText("Processing speech on this device")
             .setSmallIcon(R.drawable.ic_notification)
+            .setContentIntent(open)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop listening", stop).build())
             .build()
     }
 }

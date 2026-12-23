@@ -1,28 +1,25 @@
 name: murmur
 description: "Ambient on-device reminder engine. Listens, transcribes with Whisper, surfaces reminders — no audio ever leaves the device."
 publish_to: "none"
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
-  sdk: ">=3.4.0 <4.0.0"
+  sdk: ">=3.7.0 <4.0.0"
 
 dependencies:
   flutter:
     sdk: flutter
   flutter_riverpod: ^2.5.1
-  flutter_foreground_task: ^8.0.0
-  record: ^5.0.0
   shared_preferences: ^2.3.0
   logging: ^1.0.0
   ffi: ^2.1.0
-  flutter_onnxruntime: ^1.0.0
+  flutter_onnxruntime: ^1.5.1
   sqflite: ^2.3.0
   flutter_local_notifications: ^17.0.0
   android_alarm_manager_plus: ^4.0.0
   path_provider: ^2.1.0
   timezone: ^0.9.0
   path: ^1.9.0
-  mediapipe_llm_inference: ^0.10.0
 
 dev_dependencies:
   flutter_test:

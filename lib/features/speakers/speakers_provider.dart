@@ -15,5 +15,6 @@ class SpeakersNotifier extends Notifier<List<Speaker>> {
   void clear() => state = [];
 }
 
-final speakersProvider =
-    NotifierProvider<SpeakersNotifier, List<Speaker>>(SpeakersNotifier.new);
+final speakersProvider = NotifierProvider<SpeakersNotifier, List<Speaker>>(
+  SpeakersNotifier.new,
+);

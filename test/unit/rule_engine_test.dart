@@ -1,47 +1,19 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:murmur/core/nlp/rule_engine.dart';
-
-const _testPatternsJson = '''
-{
-  "en": [
-    {
-      "pattern": "remind(?:er)?(?:\\\\s+me)?\\\\s+to\\\\s+(.+?)(?:\\\\s+(?:at|by|on|tomorrow|today|in)\\\\s+(.+?))?\\\\s*\$",
-      "taskGroup": 1,
-      "timeGroup": 2
-    },
-    {
-      "pattern": "don'?t\\\\s+(?:let\\\\s+me\\\\s+)?forget\\\\s+(?:to\\\\s+)?(.+?)(?:\\\\s+(?:at|by|on|tomorrow|today|in)\\\\s+(.+?))?\\\\s*\$",
-      "taskGroup": 1,
-      "timeGroup": 2
-    },
-    {
-      "pattern": "(?:i|we)\\\\s+need\\\\s+to\\\\s+(.+?)(?:\\\\s+(?:at|by|on|tomorrow|today|in)\\\\s+(.+?))?\\\\s*\$",
-      "taskGroup": 1,
-      "timeGroup": 2
-    },
-    {
-      "pattern": "(?:i|we)\\\\s+(?:have\\\\s+to|must|should)\\\\s+(.+?)(?:\\\\s+(?:at|by|on|tomorrow|today|in)\\\\s+(.+?))?\\\\s*\$",
-      "taskGroup": 1,
-      "timeGroup": 2
-    }
-  ],
-  "hi": [
-    {
-      "pattern": "मुझे\\\\s+(.+?)\\\\s+(?:याद|remind)\\\\s+(?:दिलाना|करना|कराना)(?:\\\\s+(.+?))?\\\\s*\$",
-      "taskGroup": 1,
-      "timeGroup": 2
-    }
-  ]
-}
-''';
+import 'package:murmur/core/nlp/time_parser.dart';
+import 'package:murmur/core/result.dart';
 
 void main() {
   late RuleEngine engine;
 
   setUp(() {
     engine = RuleEngine();
-    final result = engine.loadFromJson(_testPatternsJson);
+    final result = engine.loadFromJson(
+      File('assets/patterns/reminder_patterns.json').readAsStringSync(),
+    );
     expect(result.isOk, isTrue, reason: 'Patterns JSON should parse cleanly');
   });
 
@@ -102,6 +74,65 @@ void main() {
     test('English patterns used when language has no entry', () {
       final match = engine.match('I need to call the dentist', 'de');
       expect(match, isNotNull);
+    });
+  });
+
+  group('production rules and scheduling', () {
+    final now = DateTime(2026, 5, 20, 14);
+    final examples = {
+      'Remind me to call the doctor tomorrow.': (
+        'call the doctor',
+        DateTime(2026, 5, 21, 9),
+      ),
+      'I need to check in at the hotel by 5 PM.': (
+        'check in at the hotel',
+        DateTime(2026, 5, 20, 17),
+      ),
+      'Remind me to call John tomorrow at 3:45 p.m.': (
+        'call John',
+        DateTime(2026, 5, 21, 15, 45),
+      ),
+      'Remind me in ten minutes to check the oven': (
+        'check the oven',
+        DateTime(2026, 5, 20, 14, 10),
+      ),
+      'Remind me to drink water in 1 hour': (
+        'drink water',
+        DateTime(2026, 5, 20, 15),
+      ),
+      'I should call Pat on Friday at noon': (
+        'call Pat',
+        DateTime(2026, 5, 22, 12),
+      ),
+      'I need to send the report at 3pm': (
+        'send the report',
+        DateTime(2026, 5, 20, 15),
+      ),
+    };
+    for (final entry in examples.entries) {
+      test(entry.key, () {
+        final match = engine.matches(entry.key, 'en').single;
+        expect(match.task, entry.value.$1);
+        expect(TimeParser.parse(match.timeStr!, now: now), entry.value.$2);
+      });
+    }
+    test('separates sentences and keeps non-time prepositions', () {
+      final matches = engine.matches(
+        'Hi. Remind me to check in at the hotel. Thanks! I need to feed the cat in 5 minutes.',
+        'en',
+      );
+      expect(matches.map((m) => m.task), [
+        'check in at the hotel',
+        'feed the cat',
+      ]);
+      expect(matches.first.timeStr, isNull);
+      expect(matches.last.timeStr, 'in 5 minutes');
+    });
+    test('ignores negation and malformed times', () {
+      expect(engine.matches("Don't remind me to buy milk", 'en'), isEmpty);
+      expect(TimeParser.parse('at 13pm'), isNull);
+      expect(TimeParser.parse('at 10:78'), isNull);
+      expect(TimeParser.parse('in 9999999999999999999999 hours'), isNull);
     });
   });
 
