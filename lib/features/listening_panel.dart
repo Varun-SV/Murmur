@@ -81,7 +81,9 @@ class ModelProgress extends ConsumerWidget {
 }
 
 class ListeningPanel extends ConsumerWidget {
-  const ListeningPanel({super.key});
+  const ListeningPanel({super.key, this.offerSilero = false});
+
+  final bool offerSilero;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -90,6 +92,8 @@ class ListeningPanel extends ConsumerWidget {
     final transfer = ref.watch(modelTransferProvider);
     final setup = settings.valueOrNull?.whisperModelPath.isEmpty ?? false;
     final includeVad = settings.valueOrNull?.vadModelPath.isEmpty ?? false;
+    final addSilero =
+        offerSilero && !setup && includeVad && state is PipelineIdle;
     final recording = state is PipelineRecording;
     final disabled =
         !settings.hasValue ||
@@ -118,9 +122,10 @@ class ListeningPanel extends ConsumerWidget {
       PipelineStarting() => 'Loading the speech model on this device.',
       PipelineStopping() => 'Releasing the microphone.',
       _ when setup && includeVad =>
-        'Get Whisper for transcripts and Silero VAD to skip silence. One download, 150 MB. Works offline after setup.',
-      _ when setup =>
-        'Get Whisper for offline transcripts. One download, 148 MB.',
+        'Whisper transcribes speech and Silero VAD skips silence. Download both (150 MB) to listen offline.',
+      _ when setup => 'Download Whisper (148 MB) for offline transcripts.',
+      _ when addSilero =>
+        'Whisper is ready. Add Silero VAD (2.3 MB) to skip silence.',
       _ => 'Audio stays on this phone and is never saved.',
     };
     const mint = Color(0xffb4f2cf);
@@ -135,7 +140,7 @@ class ListeningPanel extends ConsumerWidget {
         ),
       ),
       child: CustomPaint(
-        painter: const _Waves(),
+        painter: transfer == null ? const _Waves() : null,
         child: Padding(
           padding: const EdgeInsets.all(22),
           child: Column(
@@ -243,6 +248,21 @@ class ListeningPanel extends ConsumerWidget {
                         icon: const Icon(Icons.folder_open_rounded, size: 19),
                         label: const Text('Import Whisper'),
                       ),
+                    if (addSilero)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(foregroundColor: mint),
+                        onPressed:
+                            disabled
+                                ? null
+                                : () => installModel(
+                                  context,
+                                  ref,
+                                  ModelType.vad,
+                                  download: true,
+                                ),
+                        icon: const Icon(Icons.download_rounded, size: 19),
+                        label: const Text('Download Silero'),
+                      ),
                   ],
                 ),
             ],
@@ -261,7 +281,10 @@ class _Waves extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2
-          ..color = const Color(0x53acffcc);
+          ..shader = const LinearGradient(
+            colors: [Color(0x00acffcc), Color(0x53acffcc)],
+            stops: [0.57, 1],
+          ).createShader(Offset.zero & size);
     for (var i = 0; i < 18; i++) {
       final path = Path();
       for (var x = 0.0; x <= size.width + 2; x += 2) {

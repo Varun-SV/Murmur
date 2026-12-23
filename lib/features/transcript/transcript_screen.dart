@@ -26,7 +26,7 @@ class TranscriptScreen extends ConsumerWidget {
         top: false,
         child: CustomScrollView(
           slivers: [
-            const SliverToBoxAdapter(child: ListeningPanel()),
+            const SliverToBoxAdapter(child: ListeningPanel(offerSilero: true)),
             const SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(20, 6, 20, 18),

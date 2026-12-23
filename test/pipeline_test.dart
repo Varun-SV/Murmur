@@ -400,6 +400,39 @@ void main() {
     expect(container.read(settingsProvider).requireValue.vadEnabled, isTrue);
   });
 
+  testWidgets(
+    'Transcripts adds only Silero to an existing Whisper installation',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({'model_path': 'whisper.bin'});
+      final requested = <String>[];
+      messenger.setMockMethodCallHandler(models, (call) async {
+        expect(call.method, 'download');
+        requested.add(call.arguments as String);
+        return 'silero_vad.onnx';
+      });
+      await tester.binding.setSurfaceSize(const Size(320, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MurmurApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Transcripts'));
+      await tester.pumpAndSettle();
+      expect(find.text('Start listening'), findsOneWidget);
+      await tester.tap(find.text('Download Silero'));
+      await tester.pumpAndSettle();
+      expect(find.text('Download Silero'), findsNothing);
+      expect(requested, ['vad']);
+      expect(audio.chunks.hasListener, isFalse);
+      final settings = container.read(settingsProvider).requireValue;
+      expect(settings.whisperModelPath, 'whisper.bin');
+      expect(settings.vadEnabled, isTrue);
+    },
+  );
+
   testWidgets('first launch imports a model without opening the microphone', (
     tester,
   ) async {
@@ -422,6 +455,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Whisper'), findsOneWidget);
     await tester.tap(find.text('Transcripts'));
+    await tester.pumpAndSettle();
+    expect(find.text('Download Silero'), findsOneWidget);
+    // The extra Silero action wraps onto a second line on narrow phones.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -240));
     await tester.pumpAndSettle();
     expect(find.text('No speech transcribed yet.'), findsOneWidget);
     expect(tester.takeException(), isNull);

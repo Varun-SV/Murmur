@@ -4,7 +4,7 @@ Murmur listens for spoken reminders on Android. Say “Remind me to call the doc
 
 ## Try it on Android
 
-[Download Murmur for Android ARM64](https://github.com/Varun-SV/Murmur/releases/download/v0.2.0/Murmur-0.2.0-arm64.apk) · [All release files and checksums](https://github.com/Varun-SV/Murmur/releases/tag/v0.2.0)
+[Download Murmur for Android ARM64](https://github.com/Varun-SV/Murmur/releases/download/v0.2.1/Murmur-0.2.1-arm64.apk) · [All release files and checksums](https://github.com/Varun-SV/Murmur/releases/tag/v0.2.1)
 
 Use an ARM64 phone running Android 8.0 (API 26) or later. This test build uses a debug signing key.
 
@@ -13,7 +13,7 @@ Use an ARM64 phone running Android 8.0 (API 26) or later. This test build uses a
 3. Tap **Start listening** and allow microphone access and notifications. Say “Remind me to drink water in five minutes.” Leave listening on for at least 30 seconds plus processing time. Check **Transcripts** and **Reminders**.
 4. Use **Stop listening** in Murmur or the microphone notification. Stopping discards unfinished audio. Removing the app from recent tasks also ends the session.
 
-Only Whisper is required. Use **Settings** to download models individually, including Silero if you already have Whisper. Cancelling a download leaves previously installed models in place. Retry an interrupted download from the beginning.
+Only Whisper is required. If you have Whisper already, tap **Transcripts → Download Silero** to add silence filtering. **Settings** lets you download each model individually. Cancelling a download leaves previously installed models in place. Retry an interrupted download from the beginning.
 
 For offline setup, copy [ggml-base.bin (148 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.2.0/ggml-base.bin) and optionally [silero_vad.onnx (2.3 MB)](https://github.com/Varun-SV/Murmur/releases/download/v0.2.0/silero_vad.onnx) to the phone. Tap **Import Whisper** and select the first file. For the second, choose **Settings → Silero VAD → Import**.
 
@@ -44,6 +44,8 @@ Model import copies a local file into private app storage without broad file acc
 If an optional model is unavailable Murmur falls back to the remaining features. The **Reminders** and **Transcripts** screens show warnings for missing optional features. Use trusted model files compatible with the runtimes above.
 
 ## Build from source
+
+For an x86_64 Android emulator, use the [native x86_64 APK](https://github.com/Varun-SV/Murmur/releases/download/v0.2.1/Murmur-0.2.1-x86_64.apk). Running the ARM64 APK through ARM translation on the Android 16 x86_64 emulator can crash while loading ONNX Runtime. Both architectures use identical models pinned to the v0.2.0 release.
 
 The tested toolchain uses Flutter 3.35.7, Dart 3.9.2, JDK 17 or 21, Android SDK 36, NDK 27.0.12077973 and CMake 3.22.1. Install the SDK components through Android Studio and accept their licenses. The Gradle build compiles the pinned whisper.cpp submodule and packages the bridge automatically.
 
