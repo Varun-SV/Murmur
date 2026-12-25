@@ -8,6 +8,10 @@ void main() {
 
   DateTime? parse(String s) => TimeParser.parse(s, now: now);
 
+  test('conversational deadline keeps the day and afternoon', () {
+    expect(parse('by five this evening'), DateTime(2026, 5, 20, 17));
+  });
+
   group('relative durations', () {
     test('in 30 minutes', () {
       expect(parse('in 30 minutes'), equals(DateTime(2026, 5, 20, 14, 30)));

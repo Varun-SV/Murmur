@@ -4,39 +4,57 @@ Murmur turns speech into reminders and alarms on Android. Speech recognition and
 
 ## Try it on Android
 
-[Download Murmur 0.5.0 for ARM64 phones](https://github.com/Varun-SV/Murmur/releases/download/v0.5.0/Murmur-0.5.0-arm64.apk) · [All APKs, models and checksums](https://github.com/Varun-SV/Murmur/releases/tag/v0.5.0)
+[Download Murmur 0.6.0 for ARM64 phones](https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/Murmur-0.6.0-arm64.apk) · [All APKs, models and checksums](https://github.com/Varun-SV/Murmur/releases/tag/v0.6.0)
 
 Use Android 8.0 (API 26) or later. This test build uses a debug signing key. Choose **Update** to keep your existing models and reminders.
 
 1. If you have no speech model, tap **Download models** and keep Murmur open. Whisper Base Q5_1 and Silero VAD together take about 62 MB. Only Whisper is required. You can add Silero from **Transcripts** later.
-2. For English, Hindi and Malayalam in one session, choose **Settings → Speech language → Mixed**. Install optional language models there if needed. Existing installs keep their Base model until you choose **Redownload**.
+2. For English, Hindi and Malayalam in one session, choose **Settings → Speech language → Mixed**. Download **Hinglish** and **Manglish** individually on that screen for sentences that mix English with Hindi or Malayalam. Existing installs keep their Base model until you choose **Redownload**.
 3. In **Settings → Calendar, alarms & history**, check notifications and **Alarms & reminders** access. Without exact alarm access, Android may delay alerts. Clock, calendar sharing and persistent history each start off.
 4. Tap **Start listening**, grant microphone and notification access, and wait for **Listening**. Say “Remind me to call the doctor tomorrow at 9 AM.” Pause for about two seconds and leave listening on while Murmur processes it. Look for the words in **Transcripts** and the time in **Reminders**.
-5. Try “Set an alarm in five minutes.” Check that Murmur saved an **Alarm**. A regular reminder uses a notification. **Needs review** holds uncertain items without scheduling or sharing. Tap **Set time** to approve one, or **Dismiss** to discard it.
+5. Try “Set an alarm in five minutes.” Check that Murmur saved an **Alarm**. A regular reminder uses a notification. **Needs review** holds uncertain items without scheduling or sharing. Tap **Set time** to edit the task and approve a date and time, or **Dismiss** to discard it.
 
 You can switch apps or lock the phone while listening. Keep the microphone notification visible. **Stop listening** and the notification’s Stop action discard unfinished audio and pending analysis. Removing the app from recent tasks, rebooting or Android reclaiming the process can end a session. A new session requires an explicit start.
 
 ## Mixed speech
 
-**Mixed** selects English, Hindi or Malayalam for each phrase. **Auto-detect** covers the wider Whisper vocabulary. Both can use enabled Hindi and Malayalam models automatically. The app keeps Base and at most one language model loaded at a time. A fixed language is still useful for single-language sessions.
+For one language pair, choose **Hinglish** or **Manglish** and install its matching model. This is the lightest way to mix languages in a sentence. The bilingual model listens to the whole phrase, including the English words. No deliberate pause at the switch is required. Without the matching model these choices fall back to Hindi or Malayalam on Base.
+
+For all three languages, **Mixed** uses Base to pick a likely language per clip. It prefers the corresponding bilingual model when available. On unclear English clips it can try one bilingual model and flag that alternative for review. A wrong language choice can still lose words. **Auto-detect** retains the broader Whisper vocabulary and uses the original single-language models. Mixed keeps Base and at most one additional model in memory.
 
 | Model | Offline file | When to use it |
 | --- | --- | --- |
-| Multilingual Base | [60 MB Q5_1](https://github.com/Varun-SV/Murmur/releases/download/v0.5.0/ggml-base-q5_1.bin) or [148 MB full version](https://github.com/Varun-SV/Murmur/releases/download/v0.5.0/ggml-base.bin) | Start with Base for the smallest download. Redownload installs Q5_1. |
-| Hindi | [190 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.5.0/ggml-hindi-small-q5_1.bin) | Try “मुझे कल सुबह नौ बजे डॉक्टर को फ़ोन करना है।” |
-| Malayalam | [539 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.5.0/ggml-malayalam-medium-q5_0.bin) | Try “നാളെ രാവിലെ ഒമ്പത് മണിക്ക് ഡോക്ടറെ വിളിക്കണം.” |
-| Silence filtering | [2.3 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.5.0/silero_vad.onnx) | Skip quiet clips before transcription. |
-| Speaker labels | [42 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.5.0/ecapa_tdnn.onnx) | Estimate which speaker is talking during a session. |
+| Multilingual Base | [60 MB Q5_1](https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/ggml-base-q5_1.bin) or [148 MB full version](https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/ggml-base.bin) | Start with Base for the smallest download. Redownload installs Q5_1. |
+| Hinglish | [60 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/ggml-hinglish-swift-q5_1.bin) | Hindi and English. Hindi is written in Latin letters. Try “Main report kal shaam paanch baje bhej doonga.” |
+| Manglish | [190 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/ggml-manglish-small-q5_1.bin) | Malayalam and English. Try “ഞാൻ നാളെ രാവിലെ ഒമ്പത് മണിക്ക് report അയക്കാം.” |
+| Hindi | [190 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/ggml-hindi-small-q5_1.bin) | Try “मुझे कल सुबह नौ बजे डॉक्टर को फ़ोन करना है।” |
+| Malayalam | [539 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/ggml-malayalam-medium-q5_0.bin) | Try “നാളെ രാവിലെ ഒമ്പത് മണിക്ക് ഡോക്ടറെ വിളിക്കണം.” |
+| Silence filtering | [2.3 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/silero_vad.onnx) | Skip quiet clips before transcription. |
+| Speaker labels | [42 MB](https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/ecapa_tdnn.onnx) | Estimate which speaker is talking during a session. |
 
 The [language models](https://huggingface.co/alexthe4566/indic-whisper-ggml/tree/79fb5eabc61418cb4d33d8fd826750b1285fdccd) are optional and require no sign-in. To set up offline, copy the desired files to your phone, then use **Settings → Import** on the corresponding model. Cancel keeps an earlier installed model. Retry an interrupted download from the beginning.
 
-The parser recognizes common times, native numerals and some mixed phrases such as “നാളെ രാവിലെ 9 മണിക്ക് doctor നെ call ചെയ്യണം”. Whisper uses one dominant language per clip and can still mishear words or use the wrong script within a sentence. A brief pause between languages helps. Larger models need more RAM and may take much longer on slower phones.
+The [Hinglish model](https://huggingface.co/rohitag13/whisper-hindi2hinglish-swift-GGUF) and [Manglish model](https://huggingface.co/neuroheart/whisper-small-manglish) are experimental. In local tests the models could mishear tasks, names and times even with high confidence, especially in Malayalam. Check the words under **Transcripts** and the saved deadline in **Reminders**. For mostly single-language speech, try the original Hindi or Malayalam model. See [model notices](MODEL-LICENSES.txt) and the [Manglish conversion script](tools/convert_manglish.py).
+
+## Conversational reminders
+
+| What you say | Expected behavior with an accurate transcript |
+| --- | --- |
+| “I'll send the proposal tomorrow by 5 PM.” | Schedules a local reminder for 5 PM tomorrow. |
+| “Can you send the proposal?” → “Yeah, I'll do that by 5 PM.” | Uses the recent request to name the task. The request alone creates nothing. |
+| “Actually, tomorrow morning is fine.” → “Okay, tomorrow at 9 then.” | Updates the same recent local reminder to 9 AM. “Cancel that reminder” dismisses it. |
+| “I’ll wake up tomorrow at 7 AM.” | Creates an alarm. |
+| “Let's go ahead and buy it tomorrow at 6 PM.” | Needs review if the purchase is unclear. |
+
+These are rules for common phrases. They can miss commitments and can mistake ordinary conversation for a plan. A request can supply the object of a reply for up to four short turns within two minutes. Corrections are limited to a recent pending item for the same speaker label. Context resets on Stop and works with saved history off. Clock and calendar exports are one-way copies. Check the receiving app after a correction or cancellation.
+
+All speakers count by default. With **Speaker labels** enabled, choose your label under **Transcripts → Create reminders from** after speaking. Other people’s requests can supply context, but their replies cannot schedule your alerts. Labels are estimates and one clip can contain several people. The selection lasts only for the current listening session.
 
 ## Recognition and delivery
 
 - Murmur processes speech after about 1.2 seconds of quiet. A phrase can run for about 12 seconds. A 30-second memory buffer catches quieter input. Up to three more clips can wait separately while Whisper is busy. Sustained overload can still drop speech.
 - If **Mic level** stays flat, check Android microphone access and disconnect a headset. If it moves but no words appear, speak again and tap **Transcribe now** after the last word to bypass the Silero filter. Leave listening on until the result appears.
-- Clear commands save automatically. Times are local. “Tomorrow” alone defaults to 9 AM for reminders. An alarm needs a time. A time without a date uses its next occurrence. Say AM or PM, use a 24-hour clock, or give a relative time. Recognition of vague speech, cancellations, multiple times and other languages is incomplete.
+- Clear commands save automatically. Times are local. “Tomorrow” alone defaults to 9 AM for explicit reminders. An implicit promise without a clear hour goes to review. An alarm needs a time. A time without a date uses its next occurrence. Say AM or PM, use a 24-hour clock, or give a relative time. Recognition of vague speech, cancellations, multiple times and other languages is incomplete.
 - The rules can join a short “Remind me” lead-in to the next utterance within 35 seconds from the same speaker label. Without speaker recognition the label is shared. Optional Gemma checks unmatched speech against recent context on a separate worker. Its suggestions always need review. When busy, it can skip extra suggestions while regular rules continue.
 - **Use Android Clock** sends an explicit alarm to Clock when Murmur is in the foreground and the requested time matches the next occurrence to the minute. [Android Clock intents](https://developer.android.com/reference/android/provider/AlarmClock) do not confirm that Clock saved an alarm. Verify it in Clock. Murmur retains a local notification. For other times or in the background, Murmur uses its alarm sound channel for up to 60 seconds. Test your phone's sound, volume and notification settings before relying on it.
 - **Connect a calendar** lists writable calendars through the [Android Calendar provider](https://developer.android.com/identity/providers/calendar-provider). Pick a local calendar or a Google calendar already synced on the phone. A new timed reminder adds a 30-minute event with its title and time. No conversation, audio or attendees are attached. A synced calendar can share the task with its provider and anyone who can read that calendar.
@@ -64,7 +82,7 @@ If an optional model is unavailable Murmur falls back to the remaining features.
 
 ## Build from source
 
-For an x86_64 Android emulator, use the [native x86_64 APK](https://github.com/Varun-SV/Murmur/releases/download/v0.5.0/Murmur-0.5.0-x86_64.apk). Running the ARM64 APK through ARM translation on the Android 16 x86_64 emulator can crash while loading ONNX Runtime. Both architectures use identical models.
+For an x86_64 Android emulator, use the [native x86_64 APK](https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/Murmur-0.6.0-x86_64.apk). Running the ARM64 APK through ARM translation on the Android 16 x86_64 emulator can crash while loading ONNX Runtime. Both architectures use identical models.
 
 The tested toolchain uses Flutter 3.35.7, Dart 3.9.2, JDK 17 or 21, Android SDK 36, NDK 27.0.12077973 and CMake 3.22.1. Install the SDK components through Android Studio and accept their licenses. The Gradle build compiles the pinned whisper.cpp submodule and packages the bridge automatically.
 

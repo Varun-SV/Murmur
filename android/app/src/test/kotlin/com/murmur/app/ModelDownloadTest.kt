@@ -23,7 +23,7 @@ class ModelDownloadTest {
 
     @Test fun gemmaUsesPinnedPublicMirrorWithOriginalBundleDigest() {
         val catalog = ModelDownload.catalog
-        assertEquals(setOf("whisper", "whisperHindi", "whisperMalayalam", "vad", "speaker", "gemma"), catalog.keys)
+        assertEquals(setOf("whisper", "whisperHindi", "whisperMalayalam", "hinglish", "manglish", "vad", "speaker", "gemma"), catalog.keys)
         for (asset in catalog.values) {
             assertTrue(asset.url.startsWith("https://"))
             assertTrue(asset.sha256.matches(Regex("[0-9a-f]{64}")))
@@ -36,6 +36,18 @@ class ModelDownloadTest {
         )
         assertEquals(554661243L, gemma.bytes)
         assertEquals("e3d981c01aeaaac69a84ffa0d4be13281b3176731063f1bea1c9fe6887bd9dee", gemma.sha256)
+    }
+
+    @Test fun bilingualPacksAreDistinctAndPinnedToTheRelease() {
+        val root = "https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/"
+        val hi = ModelDownload.catalog.getValue("hinglish")
+        val ml = ModelDownload.catalog.getValue("manglish")
+        assertEquals(root + "ggml-hinglish-swift-q5_1.bin", hi.url)
+        assertEquals(59707625L, hi.bytes)
+        assertEquals("30ba7b988bb0f7b3e3abc4b8aca1a5028cf56060d2142233d240c10f3d5b070a", hi.sha256)
+        assertEquals(root + "ggml-manglish-small-q5_1.bin", ml.url)
+        assertEquals(190085487L, ml.bytes)
+        assertEquals("ad3a42870fdb15d83bb568f4cd1ac5076ce0d815e9ee492948586f7e09765baf", ml.sha256)
     }
 
     @Test fun languageModelsArePinnedAndSeparateFromBase() {

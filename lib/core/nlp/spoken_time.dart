@@ -95,10 +95,25 @@ class SpokenTime {
     'teen': '3',
     'chaar': '4',
     'paanch': '5',
+    'panch': '5',
+    'nau': '9',
+    'aaru': '6',
+    'ezhu': '7',
+    'ettu': '8',
+    'onpathu': '9',
+    'ompathu': '9',
+    'onnpathu': '9',
+    'pathu': '10',
+    'anchu': '5',
+    'anju': '5',
+    'naalu': '4',
+    'moonnu': '3',
+    'randu': '2',
+    'onnu': '1',
+    'bajey': 'clock',
     'chhe': '6',
     'saat': '7',
     'aath': '8',
-    'nau': '9',
     'das': '10',
     'सोमवार': 'monday',
     'मंगलवार': 'tuesday',
@@ -123,10 +138,28 @@ class SpokenTime {
 
   static String normalize(String text) {
     final s = digits(text.toLowerCase().trim())
+        .replaceAll(RegExp(r"\s+o['’]?clock\b"), '')
+        .replaceAllMapped(
+          RegExp(r'\bthis (morning|evening|afternoon|night)\b'),
+          (m) => 'today ${m[1]!}',
+        )
         .replaceAll(RegExp(r'[.,]'), '')
         .replaceAllMapped(RegExp(r'(\d)(?=बजे|മണിക്ക്)'), (m) => '${m[1]} ')
         .replaceAll(RegExp(r'\s+'), ' ');
-    final mapped = s.split(' ').map((w) => _words[w] ?? w).join(' ');
+    final mapped = s
+        .split(' ')
+        .map((w) => _words[w] ?? w)
+        .join(' ')
+        .replaceAll(' clock', '')
+        .replaceFirstMapped(
+          RegExp(
+            r'^(?:at |by )?([a-z]+|\d{1,2}(?::\d\d)?)(?: ?(am|pm))? (today|tomorrow)(?: (am|pm))?$',
+          ),
+          (m) {
+            if (m[2] != null && m[4] != null && m[2] != m[4]) return m[0]!;
+            return '${m[3]} ${m[1]} ${m[2] ?? m[4] ?? ''}'.trim();
+          },
+        );
     final duration = RegExp(
       r'^(\S+) (minutes|hours)(?: के| ke)? later$',
     ).firstMatch(mapped);

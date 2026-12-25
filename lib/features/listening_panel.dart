@@ -140,8 +140,14 @@ class ListeningPanel extends ConsumerWidget {
       _ when setup => 'Download Whisper (60 MB) for offline transcripts.',
       _
           when language == 'mixed' &&
-              (settings.valueOrNull?.enabledPacks.length ?? 0) < 2 =>
-        'Mixed uses Base. Download the Hindi and Malayalam models in Settings for better results.',
+              !(settings.valueOrNull?.enabledPacks.containsAll({
+                    ModelType.hinglish,
+                    ModelType.manglish,
+                  }) ??
+                  false) =>
+        'For English within Hindi or Malayalam sentences, download Hinglish or Manglish in Settings.',
+      _ when offerPack && pack.language!.endsWith('-en') =>
+        'Using Base. Download ${pack.label} to mix both languages in one sentence.',
       _ when offerPack =>
         'Whisper Base is ready. For better results in the original script, download ${pack.label}.',
       _ when addSilero =>

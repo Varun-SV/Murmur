@@ -10,6 +10,42 @@ import 'package:murmur/features/reminders/reminders_provider.dart';
 class RemindersScreen extends ConsumerWidget {
   const RemindersScreen({super.key});
 
+  Future<String?> _reviewTask(BuildContext context, String initial) {
+    var title = initial;
+    return showDialog<String>(
+      context: context,
+      builder:
+          (dialog) => StatefulBuilder(
+            builder:
+                (context, setState) => AlertDialog(
+                  title: const Text('Review task'),
+                  content: TextFormField(
+                    initialValue: initial,
+                    minLines: 1,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      labelText: 'What should Murmur remind you about?',
+                    ),
+                    onChanged: (value) => setState(() => title = value.trim()),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialog),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed:
+                          title.isEmpty
+                              ? null
+                              : () => Navigator.pop(dialog, title),
+                      child: const Text('Choose date'),
+                    ),
+                  ],
+                ),
+          ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -187,6 +223,11 @@ class RemindersScreen extends ConsumerWidget {
                           final id = reminder.id;
                           if (id == null) return;
                           if (status == ReminderStatus.pending) {
+                            final task = await _reviewTask(
+                              context,
+                              reminder.task,
+                            );
+                            if (task == null || !context.mounted) return;
                             final now = DateTime.now();
                             final suggested = reminder.scheduledAt;
                             final initial =
@@ -222,6 +263,7 @@ class RemindersScreen extends ConsumerWidget {
                             }
                             final saved = await notifier.add(
                               reminder.copyWith(
+                                task: task,
                                 status: ReminderStatus.pending,
                                 scheduledAt: selected,
                               ),

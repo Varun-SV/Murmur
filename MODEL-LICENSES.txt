@@ -131,7 +131,21 @@ Mirror: https://huggingface.co/nikhil2024/gemma3-1b-it-litert-mirror
 Revision: bad50bc8328170cf6f30336d33a4efe2d6f03eb4
 SHA-256: e3d981c01aeaaac69a84ffa0d4be13281b3176731063f1bea1c9fe6887bd9dee
 
-The following license applies to the ECAPA-TDNN and Hindi Whisper models.
+Hinglish (ggml-hinglish-swift-q5_1.bin) derives from OpenAI Whisper.
+Hindi2Hinglish-Swift by Oriserve. Apache License 2.0.
+https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Swift/tree/cd0d4d013062d542569135460a79025337df1982
+Q5_1 conversion by rohitag13. Murmur redistributes this file unchanged.
+https://huggingface.co/rohitag13/whisper-hindi2hinglish-swift-GGUF/tree/c630ccae346b7d84a809c9f758b72b2825d14aae
+
+Manglish (ggml-manglish-small-q5_1.bin) derives from OpenAI Whisper Small.
+Whisper Small Manglish by neuroheart. Apache License 2.0.
+https://huggingface.co/neuroheart/whisper-small-manglish/tree/03979d33c64882b008b89ad6af99cb8070817dfa
+Murmur converted the source safetensors to whisper.cpp GGML and quantized
+the weights to Q5_1 for this release. See tools/convert_manglish.py.
+The OpenAI Whisper MIT notice above also applies to the base models.
+
+The following license applies to ECAPA-TDNN, Hindi Whisper, Hinglish
+and Manglish.
 
                                  Apache License
                            Version 2.0, January 2004

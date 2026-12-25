@@ -67,7 +67,7 @@ class SettingsScreen extends ConsumerWidget {
                     onTap: () => chooseSpeechLanguage(context, ref),
                   ),
                   const Text(
-                    'Use Mixed to switch between English, Hindi and Malayalam. Pause briefly between phrases. Short mixed sentences work best with all three models.',
+                    'Use Hinglish or Manglish with its matching model to mix English into a sentence. Use Mixed with Base and both bilingual models to switch between all three languages.',
                   ),
                   for (final pack in ModelType.values.where(
                     (m) =>
@@ -134,6 +134,10 @@ class _ModelTile extends ConsumerWidget {
     final description = switch (model) {
       ModelType.whisper =>
         'Compact multilingual Base for Mixed and Auto-detect. Redownload replaces the installed Base with the 60 MB version. You can import the full model instead.',
+      ModelType.hinglish =>
+        'Hindi and English in the same sentence. Writes Hindi in English letters. Works with Hinglish and Mixed.',
+      ModelType.manglish =>
+        'Malayalam and English in the same sentence. Works with Manglish and Mixed.',
       ModelType.whisperHindi =>
         'For Hindi, Mixed and Auto-detect. Switch off to use Base.',
       ModelType.whisperMalayalam =>

@@ -22,7 +22,7 @@ struct WhisperContext {
     whisper_context* wctx;
     std::string language = "auto";
     bool language_pack = false;
-    std::string hindi_path, malayalam_path;
+    std::string hindi_path, malayalam_path, hinglish_path, manglish_path;
     WhisperContext* specialist = nullptr;
 };
 
@@ -51,12 +51,17 @@ void whisper_bridge_free(WhisperContext* ctx) {
 }
 
 int whisper_bridge_set_language(WhisperContext* ctx, const char* language, int language_pack) {
-    if (!ctx || !language) return -1;
+    if (!ctx || !language)
+        return -1;
     const bool automatic = std::strcmp(language, "auto") == 0;
-    if (!automatic && std::strcmp(language,"mixed") != 0 && whisper_lang_id(language) < 0) return -1;
-    if (language_pack && std::strcmp(language, "hi") != 0 && std::strcmp(language, "ml") != 0) return -1;
+    const bool pair = std::strcmp(language, "hi-en") == 0 || std::strcmp(language, "ml-en") == 0;
+    if (!pair && !automatic && std::strcmp(language, "mixed") != 0 && whisper_lang_id(language) < 0)
+        return -1;
+    if (language_pack && !pair && std::strcmp(language, "hi") != 0 && std::strcmp(language, "ml") != 0)
+        return -1;
     if (!whisper_is_multilingual(ctx->wctx)) {
-        if (!automatic && std::strcmp(language, "en") != 0) return -2;
+        if (!automatic && std::strcmp(language, "en") != 0)
+            return -2;
         ctx->language = "en";
     } else {
         ctx->language = language;
@@ -66,11 +71,43 @@ int whisper_bridge_set_language(WhisperContext* ctx, const char* language, int l
 }
 
 int whisper_bridge_set_pack(WhisperContext* ctx, const char* language, const char* path) {
-    if (!ctx || !language || !path || (ctx->language != "auto" && ctx->language != "mixed")) return -1;
-    if (std::strcmp(language, "hi") == 0) ctx->hindi_path = path;
-    else if (std::strcmp(language, "ml") == 0) ctx->malayalam_path = path;
-    else return -1;
+    if (!ctx || !language || !path || (ctx->language != "auto" && ctx->language != "mixed"))
+        return -1;
+    if (std::strcmp(language, "hi") == 0)
+        ctx->hindi_path = path;
+    else if (std::strcmp(language, "ml") == 0)
+        ctx->malayalam_path = path;
+    else if (std::strcmp(language, "hi-en") == 0)
+        ctx->hinglish_path = path;
+    else if (std::strcmp(language, "ml-en") == 0)
+        ctx->manglish_path = path;
+    else
+        return -1;
     return 0;
+}
+
+// Keep Base plus one specialist resident, even if a session changes pairs.
+static bool specialist(WhisperContext* ctx, const std::string& code, const float* pcm, int count,
+                       char* text, char* lang, float* confidence) {
+    const std::string& path = code == "hi-en"   ? ctx->hinglish_path
+                              : code == "ml-en" ? ctx->manglish_path
+                              : code == "hi"    ? ctx->hindi_path
+                                                : ctx->malayalam_path;
+    if (path.empty())
+        return false;
+    if (ctx->specialist && ctx->specialist->language != code) {
+        whisper_bridge_free(ctx->specialist);
+        ctx->specialist = nullptr;
+    }
+    if (!ctx->specialist) {
+        ctx->specialist = whisper_bridge_init(path.c_str());
+        if (!ctx->specialist || whisper_bridge_set_language(ctx->specialist, code.c_str(), 1) != 0) {
+            whisper_bridge_free(ctx->specialist);
+            ctx->specialist = nullptr;
+            return false;
+        }
+    }
+    return whisper_bridge_transcribe(ctx->specialist,pcm,count,text,lang,confidence)==0 && text[0];
 }
 
 int whisper_bridge_transcribe(
@@ -88,13 +125,19 @@ int whisper_bridge_transcribe(
     params.print_special    = false;
     params.print_realtime   = false;
     params.print_timestamps = false;
-    params.language         = ctx->language.c_str();
-    params.translate        = false;
+    const bool hinglish = ctx->language == "hi-en", manglish = ctx->language == "ml-en";
+    // These are bilingual *decoders*. Hindi2Hinglish-Swift was trained
+    // with the English token for Roman Hindi. Manglish uses token 50296.
+    params.language = hinglish   ? (ctx->language_pack ? "en" : "hi")
+                      : manglish ? "ml"
+                                 : ctx->language.c_str();
+    params.translate = false;
     params.no_context       = true;
     params.n_threads        = 4; // Sweet spot on arm64 for speed vs battery
     // The multilingual model detects each clip. Don't also decode with it
     // when an installed language model can do that work directly.
     std::string detected;
+    std::string retry;
     bool uncertain = false;
     if (ctx->language == "mixed" ||
         (ctx->language == "auto" && (!ctx->hindi_path.empty() || !ctx->malayalam_path.empty()))) {
@@ -119,32 +162,35 @@ int whisper_bridge_transcribe(
         }
         detected = language;
         params.language = detected.c_str();
-        const std::string* path = detected == "hi" ? &ctx->hindi_path :
-                                  detected == "ml" ? &ctx->malayalam_path : nullptr;
-        if (ctx->specialist && ctx->specialist->language != detected) {
-            whisper_bridge_free(ctx->specialist);
-            ctx->specialist = nullptr;
+        std::string pack = detected;
+        if (ctx->language == "mixed") {
+            if (detected == "hi" && !ctx->hinglish_path.empty())
+                pack = "hi-en";
+            if (detected == "ml" && !ctx->manglish_path.empty())
+                pack = "ml-en";
+            if (detected == "en") {
+                if (!ctx->hinglish_path.empty())
+                    retry = "hi-en";
+                if (!ctx->manglish_path.empty() &&
+                    (retry.empty() || scores[whisper_lang_id("ml")] > scores[whisper_lang_id("hi")]))
+                    retry = "ml-en";
+            }
         }
-        if (path && !path->empty()) {
-            if (!ctx->specialist) {
-                ctx->specialist = whisper_bridge_init(path->c_str());
-                if (!ctx->specialist || whisper_bridge_set_language(ctx->specialist, language, 1) != 0) {
-                    whisper_bridge_free(ctx->specialist);
-                    ctx->specialist = nullptr;
-                }
-            }
-            if (ctx->specialist && whisper_bridge_transcribe(ctx->specialist, pcm_f32, n_samples,
-                    out_text, out_lang, out_confidence) == 0 && out_text[0]) {
-                if (uncertain) *out_confidence = std::min(0.4f, *out_confidence);
-                return 0;
-            }
+        if ((detected == "hi" || detected == "ml") &&
+            specialist(ctx, pack, pcm_f32, n_samples, out_text, out_lang, out_confidence)) {
+            if (uncertain)
+                *out_confidence = std::min(0.4f, *out_confidence);
+            return 0;
         }
     }
     // The Hindi and Malayalam fine-tunes expect short untimed utterances.
     // Keep timestamps for the general model. Bound expensive retries.
-    if (ctx->language_pack) {
+    if (ctx->language_pack && !hinglish) {
         params.no_timestamps = true;
         params.single_segment = true;
+        params.temperature_inc = 0.0f;
+        params.greedy.best_of = 1;
+    } else if (hinglish && ctx->language_pack) {
         params.temperature_inc = 0.0f;
         params.greedy.best_of = 1;
     } else if (ctx->language != "en") {
@@ -189,7 +235,7 @@ int whisper_bridge_transcribe(
     // Language
     int lang_id = whisper_full_lang_id(ctx->wctx);
     const char* lang = whisper_lang_str(lang_id);
-    strncpy(out_lang, lang ? lang : "en", 15);
+    strncpy(out_lang, (hinglish||manglish) ? ctx->language.c_str() : (lang ? lang : "en"), 15);
     out_lang[15] = '\0';
 
     // Confidence: geometric mean of token probabilities across all segments
@@ -207,6 +253,20 @@ int whisper_bridge_transcribe(
     }
     *out_confidence = (token_count > 0) ? std::exp(log_sum / token_count) : 0.0f;
     if (uncertain) *out_confidence = std::min(0.4f, *out_confidence);
+
+    // English-heavy code switching can hide the Indian language. Retry an
+    // uncertain short clip once, keeping the competing result review-only.
+    if (!retry.empty() && n_samples <= 12 * WHISPER_SAMPLE_RATE &&
+        (text.empty() || *out_confidence < 0.45f)) {
+        char alternative[4096] = {}, pair[16] = {};
+        float score = 0;
+        if (specialist(ctx, retry, pcm_f32, n_samples, alternative, pair, &score) &&
+            (text.empty() || score > *out_confidence + 0.08f)) {
+            std::memcpy(out_text, alternative, std::strlen(alternative) + 1);
+            std::memcpy(out_lang, pair, std::strlen(pair) + 1);
+            *out_confidence = std::min(0.4f, score);
+        }
+    }
 
     LOGI("Transcribed %d segments, lang=%s, conf=%.2f", n_segs, out_lang, *out_confidence);
     return 0;

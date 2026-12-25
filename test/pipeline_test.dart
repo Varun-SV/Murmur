@@ -134,6 +134,10 @@ class _Store extends ReminderDao {
   final rows = <Reminder>[];
   @override
   Future<Result<int>> insert(Reminder reminder) async {
+    if (reminder.id case final int id) {
+      rows[id - 1] = reminder;
+      return Ok(id);
+    }
     rows.add(reminder.copyWith(id: rows.length + 1));
     return Ok(rows.length);
   }
@@ -234,6 +238,220 @@ void main() {
     await pipeline.stopPipeline();
     container.dispose();
     await audio.chunks.close();
+  });
+
+  group('conversation', () {
+    Future<void> say(
+      String words, {
+      double confidence = .91,
+      int? speaker,
+      String language = 'en',
+    }) async {
+      audio.chunks.add(Uint8List(6400));
+      speech.transcript = TranscriptResult(
+        text: words,
+        language: language,
+        confidence: confidence,
+        speakerEmbedding:
+            speaker == null ? null : (Float32List(192)..[speaker] = 1),
+      );
+      await pipeline.processWindow(manual: true);
+    }
+
+    for (final (phrase, hour) in [
+      ("Yeah, I'll send the report by 5 pm", 17),
+      ("I will send the files by five tomorrow evening", 17),
+      ("Let's go ahead and buy the tickets tomorrow at 6 pm", 18),
+      ("I'll wake up at seven o'clock tomorrow morning", 7),
+      ("Remind me to call someone at nine o’clock tomorrow morning", 9),
+      ("मैं report कल शाम 5 बजे भेज दूँगा", 17),
+      ("Main kal shaam paanch baje report send kar dunga", 17),
+      ("ഞാൻ നാളെ വൈകിട്ട് 5 മണിക്ക് report അയക്കാം", 17),
+      ("Njan naale morning 9 manikku report send cheyyam", 9),
+      ("I'll email the proposal നാളെ രാവിലെ 9 മണിക്ക്", 9),
+    ]) {
+      test('clear $phrase', () async {
+        await pipeline.startPipeline();
+        await say(phrase);
+        expect(db.rows.single.status, ReminderStatus.pending);
+        expect(scheduler.alarms.values.single.hour, hour);
+        expect(db.rows.single.isAlarm, phrase.contains('wake up'));
+        expect(notifications.shown, isEmpty);
+      });
+    }
+    test(
+      'resolves a request then corrects the existing time and cancels',
+      () async {
+        await pipeline.startPipeline();
+        await say('Can you email me the revised invoice?');
+        await say('Yeah, I will send it by 5 pm');
+        expect(db.rows.single.task, 'send the revised invoice');
+        expect(scheduler.alarms[1]?.hour, 17);
+        await say('Actually, tomorrow morning is fine.');
+        await say('Okay, tomorrow at 9 then.');
+        expect(db.rows.single.task, 'send the revised invoice');
+        expect(scheduler.alarms.values.single.hour, 9);
+        expect(
+          db.rows.single.scheduledAt?.day,
+          DateTime.now().add(const Duration(days: 1)).day,
+        );
+        await say('Cancel that reminder');
+        expect(db.rows.single.status, ReminderStatus.dismissed);
+        expect(scheduler.alarms, isEmpty);
+      },
+    );
+    test('one clip includes both a request and an acceptance', () async {
+      await pipeline.startPipeline();
+      await say(
+        "Could you send me the proposal? Sure, I'll do that tomorrow at 10 am.",
+      );
+      expect(db.rows.single.task, 'send the proposal');
+      expect(scheduler.alarms.values.single.hour, 10);
+    });
+    test('no stale context after stop or an ambiguous purchase', () async {
+      await pipeline.startPipeline();
+      await say('Can you buy the printer?');
+      await pipeline.stopPipeline();
+      await pipeline.startPipeline();
+      await say("Yeah, let's go ahead and buy it tomorrow at 6 pm");
+      expect(db.rows.single.status, ReminderStatus.review);
+      expect(db.rows.single.task, isNot(contains('printer')));
+      expect(scheduler.alarms, isEmpty);
+    });
+    test('unclear timing, conditional and weak speech stay local', () async {
+      await pipeline.startPipeline();
+      await say("If I get time, I'll send the report tomorrow at 5 pm");
+      await say("I will send it by five o'clock");
+      await say("I will send the estimate tomorrow at 5 pm", confidence: .2);
+      expect(db.rows.length, greaterThanOrEqualTo(2));
+      expect(db.rows.every((r) => r.status == ReminderStatus.review), isTrue);
+      expect(scheduler.alarms, isEmpty);
+      expect(notifications.shown, isEmpty);
+    });
+    test('no third-party, negative or already done actions', () async {
+      await pipeline.startPipeline();
+      await say(
+        "He will send the file at 5 pm. I won't call today. I already sent the report. I will not buy the tickets tomorrow at 5 pm.",
+      );
+      expect(db.rows, isEmpty);
+    });
+    test('a chosen speaker can accept another speaker’s request', () async {
+      await pipeline.startPipeline();
+      await say('Hello everyone', speaker: 0);
+      container.read(mySpeakerProvider.notifier).state = 'spk_1';
+      await say("I'll call you tomorrow at 8 pm", speaker: 1);
+      await say("Can you send the application?", speaker: 1);
+      await say("I'll send it by 5 pm", speaker: 0);
+      await say('Actually tomorrow morning is fine', speaker: 1);
+      await say('Okay tomorrow at 9 then', speaker: 0);
+      await say('Cancel that reminder', speaker: 1);
+      expect(db.rows.single.task, 'send the application');
+      expect(scheduler.alarms.values.single.hour, 9);
+      await pipeline.stopPipeline();
+      expect(container.read(mySpeakerProvider), isNull);
+    });
+    test(
+      'an implicit date without an hour, conditions and competing objects require review',
+      () async {
+        await pipeline.startPipeline();
+        await say("I'll send the application tomorrow");
+        await say("I'll try to send the receipts by 4 pm");
+        await say("Can you email me the invoice?");
+        await say("Can you send the checklist?");
+        await say("I'll send it at 5 pm");
+        expect(db.rows.length, 3);
+        expect(db.rows.every((r) => r.status == ReminderStatus.review), isTrue);
+        expect(scheduler.alarms, isEmpty);
+      },
+    );
+    test(
+      'bilingual output recognizes local forms even in Latin script',
+      () async {
+        await pipeline.startPipeline();
+        await say(
+          "Kal subah nau baje doctor ko phone karna hai",
+          language: 'hi-en',
+        );
+        await say(
+          "Njan naale raavile ompathu manikku report send cheyyaam",
+          language: 'ml-en',
+        );
+        expect(db.rows.length, 2);
+        expect(scheduler.alarms.values.map((a) => a.hour), [9, 9]);
+      },
+    );
+    test(
+      'vague words and conflicting details do not overwrite an alert',
+      () async {
+        await pipeline.startPipeline();
+        await say("I'll send the report at 5 pm");
+        await say("Actually at 6");
+        await say("Okay tomorrow at 10 am then", confidence: .3);
+        await say("I'll do that by 5 pm");
+        expect(db.rows.last.status, ReminderStatus.review);
+        expect(scheduler.alarms.values.single.hour, 17);
+      },
+    );
+    test(
+      'resolves bilingual replies to a recent request without guessing a missing object',
+      () async {
+        await pipeline.startPipeline();
+        await say('Could you send the agenda?');
+        await say(
+          'Haan, main kal shaam paanch baje bhej doonga.',
+          language: 'hi-en',
+        );
+        expect(db.rows.single.task, 'send the agenda');
+        await say('Can you email me the presentation?');
+        await say('ഞാൻ നാളെ രാവിലെ 9 മണിക്ക് അയക്കാം', language: 'ml-en');
+        expect(db.rows.last.task, 'email the presentation');
+        await say('Main kal shaam paanch baje kar doonga', language: 'hi-en');
+        expect(db.rows.last.status, ReminderStatus.review);
+        expect(scheduler.alarms.length, 2);
+      },
+    );
+    test('misheard or ambiguous clock words stay in review', () async {
+      await pipeline.startPipeline();
+      await say(
+        'നാല് രാവില് ഒമ്പതു മനിക്ക് report send ചെയ്യണം',
+        language: 'ml-en',
+      );
+      await say('I will send the report tomorrow at 5 pm or 6', language: 'en');
+      await say('I will pay the bill at 6 pm unless they call first');
+      expect(db.rows.length, 3);
+      expect(db.rows.every((r) => r.status == ReminderStatus.review), isTrue);
+      expect(scheduler.alarms, isEmpty);
+      expect(notifications.shown, isEmpty);
+    });
+    test(
+      'a damaged bilingual first-person deadline needs manual review',
+      () async {
+        await pipeline.startPipeline();
+        await say(
+          'ഞാൻ നാല് രാവില് ഒമ്പതു മണിക്ക് വിപോധ് ആയകാം',
+          language: 'ml-en',
+        );
+        await say('അവൻ രാവിലെ 9 മണിക്ക് ഓഫീസിൽ ആയിരുന്നു', language: 'ml-en');
+        expect(db.rows.single.status, ReminderStatus.review);
+        expect(scheduler.alarms, isEmpty);
+        expect(notifications.shown, isEmpty);
+      },
+    );
+    test('mixed offers dedicated bilingual models when enabled', () async {
+      SharedPreferences.setMockInitialValues({
+        'speech_language': 'mixed',
+        'model_path': 'whisper.bin',
+        'hinglish_path': 'whisper-hi.bin',
+        'manglish_path': 'whisper-ml.bin',
+        'hinglish_enabled': true,
+        'manglish_enabled': true,
+      });
+      await pipeline.startPipeline();
+      expect(speech.automaticModels, {
+        'hi-en': 'whisper-hi.bin',
+        'ml-en': 'whisper-ml.bin',
+      });
+    });
   });
 
   test(
@@ -678,6 +896,98 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Hinglish and Manglish use distinct downloads and remain selectable after restart',
+    (tester) async {
+      final requests = <String>[];
+      messenger.setMockMethodCallHandler(models, (call) async {
+        if (call.method == 'download') {
+          requests.add(call.arguments as String);
+          return requests.last == 'hinglish'
+              ? 'whisper-hi.bin'
+              : 'whisper-ml.bin';
+        }
+        return null;
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MurmurApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final pack in [ModelType.hinglish, ModelType.manglish]) {
+        final choice = find.text(
+          pack == ModelType.hinglish
+              ? 'Auto-detect'
+              : 'Hinglish · Hindi + English',
+        );
+        await tester.ensureVisible(choice);
+        await tester.tap(choice);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), pack.label);
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining(pack.label).last);
+        await tester.pumpAndSettle();
+        final download = find.textContaining('Download ${pack.label} ·');
+        await tester.ensureVisible(download);
+        await tester.tap(download);
+        await tester.pumpAndSettle();
+        expect(
+          container.read(settingsProvider).requireValue.activeWhisper,
+          pack,
+        );
+      }
+      expect(requests, ['hinglish', 'manglish']);
+      container.invalidate(settingsProvider);
+      final prefs = await container.read(settingsProvider.future);
+      expect(
+        prefs.enabledPacks,
+        containsAll([ModelType.hinglish, ModelType.manglish]),
+      );
+      expect(audio.chunks.hasListener, isFalse);
+    },
+  );
+
+  testWidgets(
+    'a vague promise can be edited before review and cancelling leaves it local',
+    (tester) async {
+      await db.insert(
+        Reminder(
+          task: 'send it',
+          status: ReminderStatus.review,
+          language: 'en',
+          confidence: .9,
+          createdAt: DateTime.now(),
+        ),
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MurmurApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final setTime = find.text('Set time');
+      await tester.ensureVisible(setTime);
+      await tester.tap(setTime);
+      await tester.pumpAndSettle();
+      expect(find.text('Review task'), findsOneWidget);
+      await tester.enterText(
+        find.byType(TextFormField),
+        'send the signed invoice',
+      );
+      await tester.tap(find.text('Choose date'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(db.rows.single.task, 'send it');
+      expect(db.rows.single.status, ReminderStatus.review);
+      expect(scheduler.alarms, isEmpty);
+    },
+  );
+
   testWidgets('a pack-only installation can switch back from Auto-detect', (
     tester,
   ) async {
@@ -1071,6 +1381,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Redownload · 60 MB'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Redownload · 60 MB'));
       await tester.pumpAndSettle();

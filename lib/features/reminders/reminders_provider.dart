@@ -31,10 +31,14 @@ class RemindersNotifier extends AsyncNotifier<List<Reminder>> {
     state = await AsyncValue.guard(() => _load(ref.read(reminderDaoProvider)));
   }
 
-  Future<Result<void>> add(Reminder reminder) async {
+  Future<Result<void>> add(
+    Reminder reminder, {
+    ValueChanged<int>? onStored,
+  }) async {
     final result = await ref.read(reminderDaoProvider).insert(reminder);
     if (result is! Ok<int>) return const Err('Could not save the reminder.');
     final id = result.value;
+    onStored?.call(id);
     if (reminder.status == ReminderStatus.review) {
       await refresh();
       return const Ok(null);
@@ -66,6 +70,47 @@ class RemindersNotifier extends AsyncNotifier<List<Reminder>> {
         'Reminder saved, but its notification failed. Try snoozing it.',
       );
     }
+    return const Ok(null);
+  }
+
+  /// Replace the existing local alarm using the same Android request ID.
+  /// Clock/calendar copies are managed by their receiving apps.
+  Future<Result<void>> correct(Reminder old, String time, DateTime when) async {
+    final id = old.id;
+    if (id == null ||
+        old.status != ReminderStatus.pending ||
+        !when.isAfter(DateTime.now())) {
+      return const Err('Check this reminder in Reminders before changing it.');
+    }
+    if (old.sharedWith == 'clock') {
+      return const Err(
+        'Change this alarm in Clock. The previous time is still active.',
+      );
+    }
+    final scheduler = ref.read(schedulerServiceProvider);
+    final scheduled = await scheduler.scheduleReminder(
+      id,
+      old.task,
+      when,
+      alarm: old.isAlarm,
+    );
+    if (!scheduled.isOk) return scheduled;
+    final result = await ref
+        .read(reminderDaoProvider)
+        .insert(old.copyWith(timeStr: time, scheduledAt: when));
+    if (!result.isOk) {
+      await scheduler.cancel(id);
+      if (old.scheduledAt != null && old.scheduledAt!.isAfter(DateTime.now())) {
+        await scheduler.scheduleReminder(
+          id,
+          old.task,
+          old.scheduledAt!,
+          alarm: old.isAlarm,
+        );
+      }
+      return const Err('Could not save the corrected time. Check Reminders.');
+    }
+    await refresh();
     return const Ok(null);
   }
 

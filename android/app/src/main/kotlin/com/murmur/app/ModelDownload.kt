@@ -12,6 +12,7 @@ internal class ModelDownload(private val asset: Asset) {
     data class Asset(val url: String, val bytes: Long, val sha256: String)
 
     companion object {
+        private const val BILINGUAL = "https://github.com/Varun-SV/Murmur/releases/download/v0.6.0/"
         private const val RELEASE = "https://github.com/Varun-SV/Murmur/releases/download/v0.2.0/"
         private const val INDIC = "https://huggingface.co/alexthe4566/indic-whisper-ggml/resolve/" +
             "79fb5eabc61418cb4d33d8fd826750b1285fdccd/"
@@ -20,6 +21,14 @@ internal class ModelDownload(private val asset: Asset) {
                 "https://huggingface.co/ggerganov/whisper.cpp/resolve/" +
                     "5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin?download=true",
                 59707625, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
+            ),
+            "hinglish" to Asset(
+                BILINGUAL + "ggml-hinglish-swift-q5_1.bin",
+                59707625, "30ba7b988bb0f7b3e3abc4b8aca1a5028cf56060d2142233d240c10f3d5b070a"
+            ),
+            "manglish" to Asset(
+                BILINGUAL + "ggml-manglish-small-q5_1.bin",
+                190085487, "ad3a42870fdb15d83bb568f4cd1ac5076ce0d815e9ee492948586f7e09765baf"
             ),
             "whisperHindi" to Asset(
                 INDIC + "ggml-hindi-small-q5_1.bin?download=true",

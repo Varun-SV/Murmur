@@ -81,7 +81,7 @@ class RuleEngine {
   }
 
   /// Whisper may return several unrelated sentences in a single window.
-  Iterable<String> sentences(String text) sync* {
+  Iterable<String> sentences(String text, {bool keepQuestions = false}) sync* {
     // Whisper writes 7.30am in all three scripts. Protect that separator
     // before splitting on full stops, without turning prices into clocks.
     final normalized = text
@@ -101,10 +101,12 @@ class RuleEngine {
           RegExp(r'\b([ap])\.\s*m\.', caseSensitive: false),
           (m) => '${m[1]}m',
         );
-    for (final sentence in normalized
-        .replaceAll(RegExp(r'[^!?.。！？।\n]*[?？]'), '')
-        .split(RegExp(r'[!?.。！？।\n]+'))) {
-      if (sentence.trim().isNotEmpty) yield sentence.trim();
+    for (final span in RegExp(
+      r'([^!?.。！？।\n]+)([?？]?)',
+    ).allMatches(normalized)) {
+      if (!keepQuestions && span[2]!.isNotEmpty) continue;
+      final sentence = span[0]!.trim();
+      if (sentence.isNotEmpty) yield sentence;
     }
   }
 
@@ -126,14 +128,20 @@ class RuleEngine {
       return null;
     }
 
+    final bilingual = language == 'hi-en' || language == 'ml-en';
+    if (bilingual) {
+      language = language.split('-').first;
+    }
     text = text.trim().replaceFirst(RegExp(r'[!?.。！？।]+$'), '');
-    if (text.isEmpty || isNegative(text)) return null;
+    if (text.isEmpty || isNegative(text) || isReported(text)) return null;
     final indian = RegExp('[ऀ-ॿഀ-ൿ]').hasMatch(text);
     final spoken = TimeParser.findIn(text);
     final action =
         (spoken == null ? text : text.replaceFirst(spoken, ' '))
             .replaceAll(RegExp(r'\s+'), ' ')
             .trim();
+    final promise = commitment(action, spoken);
+    if (promise != null) return promise;
     if (spoken != null &&
         RegExp(r'^remind me to .+', caseSensitive: false).hasMatch(action)) {
       return RuleMatch(
@@ -277,11 +285,81 @@ class RuleEngine {
         matchedPattern: entry.regex.pattern,
       );
     }
+    // Keep a damaged first-person deadline available to edit. A clock
+    // word alone cannot establish a usable action or justify an alert.
+    if (bilingual &&
+        RegExp(
+          r'^(?:मैं|main|mein|ഞാൻ|njan|njaan) ',
+          caseSensitive: false,
+        ).hasMatch(text) &&
+        RegExp(
+          r'बजे|മണിക്ക്|മനിക്ക്|\b(?:baje|manikku|[ap]m)\b',
+          caseSensitive: false,
+        ).hasMatch(text) &&
+        !RegExp(
+          r'\b(?:tha|thi|yesterday|already|kiya)\b|किया था|ഇന്നലെ|ആയിരുന്നു|ചെയ്തു',
+          caseSensitive: false,
+        ).hasMatch(text)) {
+      return RuleMatch(task: text, matchedPattern: 'proposal');
+    }
     return null;
   }
 
-  static bool isNegative(String text) => RegExp(
-    r"\b(?:don't|do not|never|cancel|delete|no need to|yesterday|already did)\b(?! (?:let me )?forget)|नहीं|मत (?:लगाना|करना|याद)|വേണ്ട|ക്കേണ്ട|അരുത്|റദ്ദാക്ക",
+  static bool isReported(String text) => RegExp(
+    r"^(?:(?:yeah|yes|okay|ok|well|so)[, ]+)*(?:(?:he|she|they|you)(?:'ll|\s+(?:will|should|need|must|have|said|told|promised))\b|.{1,40}\s+(?:said|told me|says|asked me)\b|(?:he|she|they|you|वह|वो|അവൻ|അവൾ|അവർ)\s+)",
     caseSensitive: false,
-  ).hasMatch(text);
+  ).hasMatch(text.trim());
+
+  // Commitments are anchored to the speaker. Avoid treating every future
+  // tense prediction, such as "it will rain", as a personal plan.
+  static RuleMatch? commitment(String action, String? time) {
+    final first = RegExp(
+      r"^(?:(?:yeah|yep|sure|ok(?:ay)?|yes|well|so|alright|haan|हाँ|ശരി)[,\s]+)*(?:(?:if |maybe |perhaps |probably ).{0,70}?[ ,]+)?(?:i(?:'ll| will| am going to|'m going to)|we(?:'ll| will| are going to|'re going to)|let's|let us)\s+(?:go ahead and\s+)?(.+)$",
+      caseSensitive: false,
+    ).firstMatch(action);
+    if (first != null) {
+      final task = first[1]!.replaceFirst(RegExp(r'[, ]+$'), '').trim();
+      if (task.isEmpty ||
+          RegExp(
+            r"^(?:be|probably be|see if|think|let you know if|try to be)\b",
+            caseSensitive: false,
+          ).hasMatch(task)) {
+        return null;
+      }
+      final wake = RegExp(r'^wake up\b', caseSensitive: false).hasMatch(task);
+      return RuleMatch(
+        task: task,
+        timeStr: time,
+        matchedPattern: wake ? 'alarm' : 'promise',
+      );
+    }
+    action = action.replaceFirst(
+      RegExp(
+        r'^(?:haan|han|हाँ|हां|जी|ശരി|okay|yeah)[, ]+',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    if (RegExp(
+          r'^(?:मैं|हम|main|mein|hum|ഞാൻ|ഞാന്‍|njan|njaan|ഞങ്ങൾ|നമുക്ക്)\s+',
+          caseSensitive: false,
+        ).hasMatch(action) &&
+        RegExp(
+          r"(?:दू[ँं]गा|दू[ँं]गी|देंगे|भेजू[ँं]गा|भेजू[ँं]गी|करू[ँं]ग[ाी]|लू[ँं]ग[ाी]|करेंगे|भेजेंगे|जाऊ[ँं]ग[ाी]|dunga|doonga|dungi|karunga|karoonga|karungi|denge|bhejunga|karenge|chey+y?a+m|ayakka+m|vilikka+m|poka+m|വാങ്ങാം|വിളിക്കാം|അയക്കാം|എടുക്കാം|ചെയ്യാം|പോകാം|പോവാം|കാണാം|വരാം|തരാം|അയക്കും|ചെയ്യും|വിളിക്കും)$",
+          caseSensitive: false,
+        ).hasMatch(action)) {
+      return RuleMatch(task: action, timeStr: time, matchedPattern: 'promise');
+    }
+    return null;
+  }
+
+  static bool isNegative(String text) =>
+      RegExp(
+        r"\b(?:don't|do not|never|cancel|delete|no need to|yesterday|already did)\b(?! (?:let me )?forget)|नहीं|मत (?:लगाना|करना|याद)|വേണ്ട|ക്കേണ്ട|അരുത്|റദ്ദാക്ക",
+        caseSensitive: false,
+      ).hasMatch(text) ||
+      RegExp(
+        r"\b(?:won't|wouldn't|will not|can't|cannot|couldn't|don't|already sent|already finished|nahi|nahin|mat karna)\b(?! (?:let me )?forget)|ചെയ്യില്ല|അയക്കില്ല|വിളിക്കില്ല",
+        caseSensitive: false,
+      ).hasMatch(text);
 }

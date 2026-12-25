@@ -132,6 +132,14 @@ class TimeParser {
   }) {
     final remainder =
         time == null ? sentence : sentence.replaceFirst(time, ' ');
+    // An unparsed clock clue can be a misheard time. Do not immediately
+    // notify or silently choose the first of two alternative deadlines.
+    if (RegExp(
+      r"\b(?:unless|provided that|or (?:at |by )?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)|baje|manikku|agar|shayad)\b|बजे|മണിക്ക്|മനിക്ക്|മണിയ്ക്ക്|എങ്കിൽ",
+      caseSensitive: false,
+    ).hasMatch(remainder)) {
+      return true;
+    }
     if (RegExp(
       r'\b(?:maybe|perhaps|might|if|possibly|probably|sometime|later|around|morning|afternoon|evening|night|tonight|next week|every|daily|weekly)\b|शायद|अगर|सुबह|शाम|रोज़?|ചിലപ്പോൾ|വൈകിട്ട്|രാവിലെ|ദിവസവും',
       caseSensitive: false,

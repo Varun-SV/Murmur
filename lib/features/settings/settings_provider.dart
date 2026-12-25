@@ -57,6 +57,8 @@ class AppSettings {
 
   String path(ModelType model) => switch (model) {
     ModelType.whisper => whisperModelPath,
+    ModelType.hinglish ||
+    ModelType.manglish ||
     ModelType.whisperHindi ||
     ModelType.whisperMalayalam => languagePackPaths[model] ?? '',
     ModelType.vad => vadModelPath,
@@ -65,7 +67,10 @@ class AppSettings {
   };
   bool enabled(ModelType model) => switch (model) {
     ModelType.whisper => true,
-    ModelType.whisperHindi || ModelType.whisperMalayalam =>
+    ModelType.hinglish ||
+    ModelType.manglish ||
+    ModelType.whisperHindi ||
+    ModelType.whisperMalayalam =>
       enabledPacks.contains(model) && path(model).isNotEmpty,
     ModelType.vad => vadEnabled,
     ModelType.speaker => speakerEncoderEnabled,
@@ -77,6 +82,8 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
   late SharedPreferences _prefs;
   static const _paths = {
     ModelType.whisper: 'model_path',
+    ModelType.hinglish: 'hinglish_path',
+    ModelType.manglish: 'manglish_path',
     ModelType.whisperHindi: 'whisper_hi_path',
     ModelType.whisperMalayalam: 'whisper_ml_path',
     ModelType.vad: 'vad_model_path',
@@ -84,6 +91,8 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     ModelType.gemma: 'gemma_model_path',
   };
   static const _enabled = {
+    ModelType.hinglish: 'hinglish_enabled',
+    ModelType.manglish: 'manglish_enabled',
     ModelType.whisperHindi: 'whisper_hi_enabled',
     ModelType.whisperMalayalam: 'whisper_ml_enabled',
     ModelType.vad: 'vad_enabled',

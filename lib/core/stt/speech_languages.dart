@@ -6,6 +6,8 @@ const speechLanguages = <String, String>{
   'hi': 'Hindi · हिन्दी',
   'ml': 'Malayalam · മലയാളം',
   'en': 'English',
+  'hi-en': 'Hinglish · Hindi + English',
+  'ml-en': 'Manglish · Malayalam + English',
   'af': 'Afrikaans',
   'sq': 'Albanian',
   'am': 'Amharic',

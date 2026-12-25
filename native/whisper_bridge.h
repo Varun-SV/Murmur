@@ -24,8 +24,8 @@ MURMUR_API WhisperContext* whisper_bridge_init(const char* model_path);
  */
 MURMUR_API void whisper_bridge_free(WhisperContext* ctx);
 
-// Select a language code, "mixed" (en/hi/ml), or "auto". Set language_pack
-// to 1 for the specialized Hindi or Malayalam weights, 0 for multilingual.
+// Select an ISO language, bilingual "hi-en"/"ml-en", "mixed", or "auto".
+// Set language_pack to 1 for specialized weights, 0 for multilingual Base.
 // Returns -1 for an invalid code, -2 for an English-only model mismatch.
 MURMUR_API int whisper_bridge_set_language(WhisperContext* ctx, const char* language, int language_pack);
 // Register a verified pack for use after per-phrase language detection.
@@ -38,7 +38,7 @@ MURMUR_API int whisper_bridge_set_pack(WhisperContext* ctx, const char* language
  * @param pcm_f32        PCM samples normalised to [-1.0, 1.0].
  * @param n_samples      Number of float samples.
  * @param out_text       Caller-allocated buffer of at least 4096 bytes. NUL-terminated.
- * @param out_lang       Caller-allocated buffer of at least 16 bytes. ISO 639-1 code, NUL-terminated.
+ * @param out_lang       At least 16 bytes. Language or bilingual pair code, NUL-terminated.
  * @param out_confidence Pointer to a float. Set to geometric-mean token probability in [0, 1].
  *
  * @return 0 on success, negative on error:
