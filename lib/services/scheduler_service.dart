@@ -25,6 +25,7 @@ Future<void> _alarmCallback(int id) async {
   }
   final reminder = result.value;
   if (reminder == null ||
+      reminder.status == ReminderStatus.review ||
       reminder.status == ReminderStatus.dismissed ||
       reminder.status == ReminderStatus.confirmed ||
       (reminder.scheduledAt?.isAfter(DateTime.now()) ?? false)) {
@@ -32,7 +33,14 @@ Future<void> _alarmCallback(int id) async {
   }
   final notifications = NotificationService();
   if (!(await notifications.initialize()).isOk) return;
-  final shown = await notifications.showImmediate(id, reminder.task);
+  final ring =
+      reminder.isAlarm &&
+      (reminder.sharedWith != 'clock' ||
+          reminder.status == ReminderStatus.snoozed);
+  final shown =
+      ring
+          ? await notifications.ring(id, reminder.task)
+          : await notifications.showImmediate(id, reminder.task);
   if (shown.isOk && reminder.status == ReminderStatus.snoozed) {
     await dao.updateStatus(id, ReminderStatus.pending);
   }
@@ -44,8 +52,9 @@ class SchedulerService {
   Future<Result<void>> scheduleReminder(
     int id,
     String task,
-    DateTime when,
-  ) async {
+    DateTime when, {
+    bool alarm = false,
+  }) async {
     try {
       if (defaultTargetPlatform == TargetPlatform.android) {
         final android =
@@ -58,6 +67,7 @@ class SchedulerService {
           when,
           id,
           _alarmCallback,
+          alarmClock: alarm && exact,
           exact: exact,
           allowWhileIdle: true,
           wakeup: true,

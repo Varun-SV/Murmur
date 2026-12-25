@@ -39,6 +39,10 @@ class ModelDownloadTest {
     }
 
     @Test fun languageModelsArePinnedAndSeparateFromBase() {
+        val base = ModelDownload.catalog.getValue("whisper")
+        assertEquals(59707625L, base.bytes)
+        assertEquals("422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", base.sha256)
+        assertTrue(base.url.endsWith("5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin?download=true"))
         val prefix = "https://huggingface.co/alexthe4566/indic-whisper-ggml/resolve/" +
             "79fb5eabc61418cb4d33d8fd826750b1285fdccd/"
         val hindi = ModelDownload.catalog.getValue("whisperHindi")

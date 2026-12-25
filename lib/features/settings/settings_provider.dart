@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:murmur/core/result.dart';
+import 'package:murmur/data/database/history_store.dart';
 import 'package:murmur/core/stt/speech_languages.dart';
 import 'package:murmur/services/model_manager.dart';
 
@@ -19,6 +20,11 @@ class AppSettings {
     this.speakerEncoderEnabled = false,
     this.speakerModelPath = '',
     this.llmEnabled = false,
+    this.saveHistory = false,
+    this.historyMb = 250,
+    this.calendarId,
+    this.calendarName = '',
+    this.useClock = false,
     this.gemmaModelPath = '',
   });
 
@@ -42,6 +48,11 @@ class AppSettings {
   final bool speakerEncoderEnabled;
   final String speakerModelPath;
   final bool llmEnabled;
+  final bool saveHistory;
+  final int historyMb;
+  final int? calendarId;
+  final String calendarName;
+  final bool useClock;
   final String gemmaModelPath;
 
   String path(ModelType model) => switch (model) {
@@ -104,6 +115,14 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     speakerEncoderEnabled: _prefs.getBool('speaker_enabled') ?? false,
     speakerModelPath: _prefs.getString('speaker_model_path') ?? '',
     llmEnabled: _prefs.getBool('llm_enabled') ?? false,
+    saveHistory: _prefs.getBool('save_history') ?? false,
+    historyMb:
+        HistoryStore.limits.contains(_prefs.getInt('history_mb'))
+            ? _prefs.getInt('history_mb')!
+            : 250,
+    calendarId: _prefs.getInt('calendar_id'),
+    calendarName: _prefs.getString('calendar_name') ?? '',
+    useClock: _prefs.getBool('use_clock') ?? false,
     gemmaModelPath: _prefs.getString('gemma_model_path') ?? '',
   );
 
@@ -117,6 +136,33 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
   Future<void> setSpeechLanguage(String code) async {
     if (!speechLanguages.containsKey(code)) return;
     await _prefs.setString('speech_language', code);
+    state = AsyncData(_read());
+  }
+
+  Future<void> setHistory(bool value) async {
+    await _prefs.setBool('save_history', value);
+    state = AsyncData(_read());
+  }
+
+  Future<void> setBudget(int mb) async {
+    if (!HistoryStore.limits.contains(mb)) return;
+    await HistoryStore.limit(mb);
+    await _prefs.setInt('history_mb', mb);
+    state = AsyncData(_read());
+  }
+
+  Future<void> setClock(bool value) async {
+    await _prefs.setBool('use_clock', value);
+    state = AsyncData(_read());
+  }
+
+  Future<void> setCalendar(int? id, String name) async {
+    if (id == null) {
+      await _prefs.remove('calendar_id');
+    } else {
+      await _prefs.setInt('calendar_id', id);
+    }
+    await _prefs.setString('calendar_name', name);
     state = AsyncData(_read());
   }
 

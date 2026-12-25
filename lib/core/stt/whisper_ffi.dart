@@ -14,6 +14,10 @@ typedef WhisperInit = Pointer<WhisperContext> Function(Pointer<Utf8> modelPath);
 
 typedef _FreeNative = Void Function(Pointer<WhisperContext> ctx);
 typedef WhisperFree = void Function(Pointer<WhisperContext> ctx);
+typedef _PackNative =
+    Int32 Function(Pointer<WhisperContext>, Pointer<Utf8>, Pointer<Utf8>);
+typedef WhisperSetPack =
+    int Function(Pointer<WhisperContext>, Pointer<Utf8>, Pointer<Utf8>);
 typedef _LanguageNative =
     Int32 Function(Pointer<WhisperContext>, Pointer<Utf8>, Int32);
 typedef WhisperSetLanguage =
@@ -55,6 +59,9 @@ class WhisperFfi {
     );
     init = lib.lookupFunction<_InitNative, WhisperInit>('whisper_bridge_init');
     free = lib.lookupFunction<_FreeNative, WhisperFree>('whisper_bridge_free');
+    setPack = lib.lookupFunction<_PackNative, WhisperSetPack>(
+      'whisper_bridge_set_pack',
+    );
     setLanguage = lib.lookupFunction<_LanguageNative, WhisperSetLanguage>(
       'whisper_bridge_set_language',
     );
@@ -70,6 +77,7 @@ class WhisperFfi {
 
   late final WhisperInit init;
   late final WhisperFree free;
+  late final WhisperSetPack setPack;
   late final WhisperSetLanguage setLanguage;
   late final WhisperTranscribe transcribe;
 }

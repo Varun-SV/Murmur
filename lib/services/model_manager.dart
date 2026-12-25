@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:murmur/core/result.dart';
 
 enum ModelType {
-  whisper('Whisper', '148 MB'),
+  whisper('Whisper', '60 MB'),
   whisperHindi('Hindi Whisper', '190 MB', 'hi'),
   whisperMalayalam('Malayalam Whisper', '539 MB', 'ml'),
   vad('Silero VAD', '2.3 MB'),

@@ -15,11 +15,15 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <vector>
+#include <algorithm>
 
 struct WhisperContext {
     whisper_context* wctx;
     std::string language = "auto";
     bool language_pack = false;
+    std::string hindi_path, malayalam_path;
+    WhisperContext* specialist = nullptr;
 };
 
 WhisperContext* whisper_bridge_init(const char* model_path) {
@@ -40,6 +44,7 @@ WhisperContext* whisper_bridge_init(const char* model_path) {
 
 void whisper_bridge_free(WhisperContext* ctx) {
     if (ctx) {
+        whisper_bridge_free(ctx->specialist);
         whisper_free(ctx->wctx);
         delete ctx;
     }
@@ -48,7 +53,7 @@ void whisper_bridge_free(WhisperContext* ctx) {
 int whisper_bridge_set_language(WhisperContext* ctx, const char* language, int language_pack) {
     if (!ctx || !language) return -1;
     const bool automatic = std::strcmp(language, "auto") == 0;
-    if (!automatic && whisper_lang_id(language) < 0) return -1;
+    if (!automatic && std::strcmp(language,"mixed") != 0 && whisper_lang_id(language) < 0) return -1;
     if (language_pack && std::strcmp(language, "hi") != 0 && std::strcmp(language, "ml") != 0) return -1;
     if (!whisper_is_multilingual(ctx->wctx)) {
         if (!automatic && std::strcmp(language, "en") != 0) return -2;
@@ -57,6 +62,14 @@ int whisper_bridge_set_language(WhisperContext* ctx, const char* language, int l
         ctx->language = language;
     }
     ctx->language_pack = language_pack != 0;
+    return 0;
+}
+
+int whisper_bridge_set_pack(WhisperContext* ctx, const char* language, const char* path) {
+    if (!ctx || !language || !path || (ctx->language != "auto" && ctx->language != "mixed")) return -1;
+    if (std::strcmp(language, "hi") == 0) ctx->hindi_path = path;
+    else if (std::strcmp(language, "ml") == 0) ctx->malayalam_path = path;
+    else return -1;
     return 0;
 }
 
@@ -79,22 +92,72 @@ int whisper_bridge_transcribe(
     params.translate        = false;
     params.no_context       = true;
     params.n_threads        = 4; // Sweet spot on arm64 for speed vs battery
+    // The multilingual model detects each clip. Don't also decode with it
+    // when an installed language model can do that work directly.
+    std::string detected;
+    bool uncertain = false;
+    if (ctx->language == "mixed" ||
+        (ctx->language == "auto" && (!ctx->hindi_path.empty() || !ctx->malayalam_path.empty()))) {
+        std::vector<float> scores(whisper_lang_max_id()+1, 0.0f);
+        if (whisper_pcm_to_mel(ctx->wctx, pcm_f32, n_samples, params.n_threads) != 0) return -1;
+        const int top = whisper_lang_auto_detect(ctx->wctx, 0, params.n_threads, scores.data());
+        if (top < 0) return -1;
+        const char* language = whisper_lang_str(top);
+        if (!language) return -1;
+        // Restrict the short-list only when explicitly requested. If the
+        // unconstrained choice disagrees, keep the text for review.
+        if (ctx->language == "mixed") {
+            float best = -1;
+            for (const char* code : {"en", "hi", "ml"}) {
+                const float score = scores[whisper_lang_id(code)];
+                if (score > best) {
+                    best = score;
+                    language = code;
+                }
+            }
+            uncertain = top != whisper_lang_id(language);
+        }
+        detected = language;
+        params.language = detected.c_str();
+        const std::string* path = detected == "hi" ? &ctx->hindi_path :
+                                  detected == "ml" ? &ctx->malayalam_path : nullptr;
+        if (ctx->specialist && ctx->specialist->language != detected) {
+            whisper_bridge_free(ctx->specialist);
+            ctx->specialist = nullptr;
+        }
+        if (path && !path->empty()) {
+            if (!ctx->specialist) {
+                ctx->specialist = whisper_bridge_init(path->c_str());
+                if (!ctx->specialist || whisper_bridge_set_language(ctx->specialist, language, 1) != 0) {
+                    whisper_bridge_free(ctx->specialist);
+                    ctx->specialist = nullptr;
+                }
+            }
+            if (ctx->specialist && whisper_bridge_transcribe(ctx->specialist, pcm_f32, n_samples,
+                    out_text, out_lang, out_confidence) == 0 && out_text[0]) {
+                if (uncertain) *out_confidence = std::min(0.4f, *out_confidence);
+                return 0;
+            }
+        }
+    }
     // The Hindi and Malayalam fine-tunes expect short untimed utterances.
-    // Keep timestamps for the general model and leave Auto and English
-    // decoding unchanged. Limit expensive retries on low-confidence speech.
+    // Keep timestamps for the general model. Bound expensive retries.
     if (ctx->language_pack) {
         params.no_timestamps = true;
         params.single_segment = true;
         params.temperature_inc = 0.0f;
         params.greedy.best_of = 1;
-    } else if (ctx->language != "en" && ctx->language != "auto") {
+    } else if (ctx->language != "en") {
         params.temperature_inc = 0.6f; // at most one fallback
         params.greedy.best_of = 1;
-        if (ctx->language == "hi") {
+        if (ctx->language == "hi" || detected == "hi") {
             params.initial_prompt = "यह हिन्दी में बातचीत है।";
         }
     }
-    const bool shorten = ctx->language_pack || ctx->language == "en" || ctx->language == "auto";
+    // whisper.cpp probes the language before resetting the previous clip's
+    // audio_ctx. A cropped encoder can turn the next Malayalam phrase into
+    // Marathi. Only shorten fixed-language contexts, never the detector.
+    const bool shorten = ctx->language_pack || ctx->language == "en";
     if (shorten && n_samples <= 8 * WHISPER_SAMPLE_RATE) {
         params.audio_ctx = 512;
     } else if (shorten && n_samples <= 12 * WHISPER_SAMPLE_RATE) {
@@ -143,6 +206,7 @@ int whisper_bridge_transcribe(
         }
     }
     *out_confidence = (token_count > 0) ? std::exp(log_sum / token_count) : 0.0f;
+    if (uncertain) *out_confidence = std::min(0.4f, *out_confidence);
 
     LOGI("Transcribed %d segments, lang=%s, conf=%.2f", n_segs, out_lang, *out_confidence);
     return 0;

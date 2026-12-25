@@ -1,4 +1,6 @@
-/// English times are interpreted in local calendar time. A bare "tomorrow"
+import 'package:murmur/core/nlp/spoken_time.dart';
+
+/// Times are interpreted in local calendar time. A bare "tomorrow"
 /// means 09:00 the following morning. Relative durations use elapsed time.
 class TimeParser {
   TimeParser._();
@@ -44,11 +46,7 @@ class TimeParser {
 
   static DateTime? parse(String timeStr, {DateTime? now}) {
     final base = now ?? DateTime.now();
-    final s = timeStr
-        .trim()
-        .toLowerCase()
-        .replaceAll('.', '')
-        .replaceAll(RegExp(r'\s+'), ' ');
+    final s = SpokenTime.normalize(timeStr);
     DateTime day(int delta, int h, int m) =>
         base.isUtc
             ? DateTime.utc(base.year, base.month, base.day + delta, h, m)
@@ -89,6 +87,69 @@ class TimeParser {
     if (clock == null) return null;
     final today = day(0, clock.$1, clock.$2);
     return today.isAfter(base) ? today : day(1, clock.$1, clock.$2);
+  }
+
+  // Prefer the longest complete expression. Don't interpret bare numbers
+  // (phone numbers, prices or quantities) in a task as times.
+  static String? findIn(String text) {
+    final words = RegExp(r'\S+').allMatches(text).toList();
+    for (var i = 0; i < words.length; i++) {
+      for (var j = (i + 7).clamp(0, words.length); j > i; j--) {
+        final raw = text
+            .substring(words[i].start, words[j - 1].end)
+            .replaceFirst(RegExp(r'[,،]+$'), '');
+        if (!RegExp(
+          r'(?:\b(?:tomorrow|today|in|at|by|next|on|noon|midnight|morning|evening|afternoon|night|kal|aaj|baje|subah|shaam|manikku|naale|nale|baad|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|[ap]m\b|[0-9]:[0-9]|[ऀ-ॿഀ-ൿ])',
+          caseSensitive: false,
+        ).hasMatch(raw)) {
+          continue;
+        }
+        final normalized = SpokenTime.normalize(raw);
+        if (RegExp(r'^\d+$').hasMatch(normalized) &&
+            !RegExp(r'बजे|മണി|baje|manikku').hasMatch(raw)) {
+          continue;
+        }
+        if (parse(raw) == null) continue;
+        if (j < words.length &&
+            RegExp(
+              r'^(?:at|by|am|pm|सुबह|शाम|രാവിലെ|വൈകിട്ട്)$',
+              caseSensitive: false,
+            ).hasMatch(words[j][0]!)) {
+          continue;
+        }
+        return raw;
+      }
+    }
+    return null;
+  }
+
+  /// Parsing a date can supply display defaults. A spoken alarm needs an
+  /// explicit hour, and an ambiguous or conflicting time needs confirmation.
+  static bool needsReview(
+    String sentence,
+    String? time, {
+    required bool alarm,
+  }) {
+    final remainder =
+        time == null ? sentence : sentence.replaceFirst(time, ' ');
+    if (RegExp(
+      r'\b(?:maybe|perhaps|might|if|possibly|probably|sometime|later|around|morning|afternoon|evening|night|tonight|next week|every|daily|weekly)\b|शायद|अगर|सुबह|शाम|रोज़?|ചിലപ്പോൾ|വൈകിട്ട്|രാവിലെ|ദിവസവും',
+      caseSensitive: false,
+    ).hasMatch(remainder)) {
+      return true;
+    }
+    if (time == null) return alarm;
+    if (findIn(remainder) != null) return true;
+    final s = SpokenTime.normalize(time);
+    if (_relative.hasMatch(s) ||
+        RegExp(r'(?:am|pm|noon|midnight)$').hasMatch(s)) {
+      return false;
+    }
+    final hour = s.split(' ').last;
+    if (hour.contains(':')) return false;
+    final n = int.tryParse(hour) ?? _numbers[hour];
+    if (n != null) return n >= 1 && n <= 12;
+    return alarm || s != 'tomorrow';
   }
 
   static (int, int)? _time(String s) {

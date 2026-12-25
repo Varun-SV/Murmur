@@ -7,6 +7,7 @@ String statusLabel(ReminderStatus status) => switch (status) {
   ReminderStatus.snoozed => 'Snoozed',
   ReminderStatus.confirmed => 'Confirmed',
   ReminderStatus.dismissed => 'Dismissed',
+  ReminderStatus.review => 'Needs review',
 };
 
 class ReminderCard extends StatelessWidget {
@@ -24,7 +25,8 @@ class ReminderCard extends StatelessWidget {
     final theme = Theme.of(context);
     final active =
         reminder.status == ReminderStatus.pending ||
-        reminder.status == ReminderStatus.snoozed;
+        reminder.status == ReminderStatus.snoozed ||
+        reminder.status == ReminderStatus.review;
     final when = reminder.scheduledAt;
     return Card.outlined(
       margin: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
@@ -36,6 +38,7 @@ class ReminderCard extends StatelessWidget {
             Text(
               [
                 statusLabel(reminder.status),
+                if (reminder.isAlarm) 'Alarm',
                 if (reminder.speakerId != 'unknown')
                   reminder.speakerId.replaceFirst('spk_', 'Speaker '),
                 reminder.language.toUpperCase(),
@@ -46,6 +49,18 @@ class ReminderCard extends StatelessWidget {
             ),
             const SizedBox(height: 5),
             Text(reminder.task, style: theme.textTheme.titleMedium),
+            if (reminder.sharedWith case final destination?)
+              Text(switch (destination) {
+                'clock' => 'Sent to Clock · Manage it there',
+                'event' => 'Added to calendar',
+                'clock_unavailable' =>
+                  'Clock unavailable for this time · Murmur alarm set',
+                _ => 'Calendar unavailable · Local reminder only',
+              }, style: theme.textTheme.bodySmall),
+            if (reminder.status == ReminderStatus.review)
+              const Text(
+                'Nothing scheduled. Check the task and choose a time.',
+              ),
             if (when != null) ...[
               const SizedBox(height: 6),
               Row(
@@ -71,13 +86,23 @@ class ReminderCard extends StatelessWidget {
                     onPressed: () => onAction(ReminderStatus.dismissed),
                     child: const Text('Dismiss'),
                   ),
-                  TextButton(
-                    onPressed: () => onAction(ReminderStatus.snoozed),
-                    child: const Text('Snooze 15m'),
-                  ),
+                  if (reminder.status != ReminderStatus.review)
+                    TextButton(
+                      onPressed: () => onAction(ReminderStatus.snoozed),
+                      child: const Text('Snooze 15m'),
+                    ),
                   FilledButton.tonal(
-                    onPressed: () => onAction(ReminderStatus.confirmed),
-                    child: const Text('Confirm'),
+                    onPressed:
+                        () => onAction(
+                          reminder.status == ReminderStatus.review
+                              ? ReminderStatus.pending
+                              : ReminderStatus.confirmed,
+                        ),
+                    child: Text(
+                      reminder.status == ReminderStatus.review
+                          ? 'Set time'
+                          : 'Confirm',
+                    ),
                   ),
                 ],
               ),

@@ -2,6 +2,7 @@
 // by the pinned whisper.cpp vocabulary, including "jw" and "haw".
 const speechLanguages = <String, String>{
   'auto': 'Auto-detect',
+  'mixed': 'Mixed · English, Hindi, Malayalam',
   'hi': 'Hindi · हिन्दी',
   'ml': 'Malayalam · മലയാളം',
   'en': 'English',

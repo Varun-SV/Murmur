@@ -42,9 +42,9 @@ jobs:
       - name: Build Android and the Whisper bridge
         run: flutter build apk --release --target-platform android-arm64 --split-per-abi
 
-      - name: Test model integrity and cancellation
+      - name: Test model downloads and Android Clock timing
         working-directory: android
-        run: bash gradlew :app:testDebugUnitTest --tests com.murmur.app.ModelDownloadTest
+        run: bash gradlew :app:testDebugUnitTest --tests com.murmur.app.ModelDownloadTest --tests com.murmur.app.ClockTimeTest
 
       - name: Check Whisper, model downloads and cleartext restrictions
         run: |

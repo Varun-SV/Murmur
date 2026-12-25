@@ -5,6 +5,7 @@ import 'package:murmur/core/result.dart';
 import 'package:murmur/core/stt/speech_languages.dart';
 import 'package:murmur/features/listening_panel.dart';
 import 'package:murmur/features/settings/settings_provider.dart';
+import 'package:murmur/features/settings/plan_settings.dart';
 import 'package:murmur/features/settings/speech_language_picker.dart';
 import 'package:murmur/services/model_manager.dart';
 import 'package:murmur/services/pipeline_orchestrator.dart';
@@ -45,6 +46,19 @@ class SettingsScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.event_available_outlined),
+                    title: const Text('Calendar, alarms & history'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap:
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => const PlanSettings(),
+                          ),
+                        ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.translate_rounded),
                     title: const Text('Speech language'),
                     subtitle: Text(speechLanguages[value.speechLanguage]!),
@@ -53,9 +67,14 @@ class SettingsScreen extends ConsumerWidget {
                     onTap: () => chooseSpeechLanguage(context, ref),
                   ),
                   const Text(
-                    'Choose the language you speak. Select Hindi or Malayalam to see its optional model below.',
+                    'Use Mixed to switch between English, Hindi and Malayalam. Pause briefly between phrases. Short mixed sentences work best with all three models.',
                   ),
-                  if (value.languagePack case final pack?)
+                  for (final pack in ModelType.values.where(
+                    (m) =>
+                        m.language != null &&
+                        (value.speechLanguage == 'mixed' ||
+                            m == value.languagePack),
+                  ))
                     _ModelTile(
                       model: pack,
                       settings: value,
@@ -114,16 +133,16 @@ class _ModelTile extends ConsumerWidget {
     final title = model.label;
     final description = switch (model) {
       ModelType.whisper =>
-        'Whisper Base supports multiple languages and Auto-detect. It may miss words or use Latin letters for Hindi and Malayalam.',
+        'Compact multilingual Base for Mixed and Auto-detect. Redownload replaces the installed Base with the 60 MB version. You can import the full model instead.',
       ModelType.whisperHindi =>
-        'Trained for Hindi in Devanagari. Used only when Hindi is selected. Switch off to use Base.',
+        'For Hindi, Mixed and Auto-detect. Switch off to use Base.',
       ModelType.whisperMalayalam =>
-        'Trained for Malayalam script. Uses more memory and can be slow. Used only when Malayalam is selected. Switch off to use Base.',
+        'For Malayalam, Mixed and Auto-detect. Uses more memory and may take longer. Switch off to use Base.',
       ModelType.vad => 'Skip silent audio before running Whisper.',
       ModelType.speaker =>
         'Label speakers with ECAPA-TDNN. Labels reset when you stop listening.',
       ModelType.gemma =>
-        'Refine tasks with Gemma 3 1B. Downloads from a public mirror without sign-in. Requires extra memory.',
+        'Check missed speech for possible reminders. Suggestions stay in Needs review. Gemma 3 1B uses extra memory and works offline.',
     };
     final text = Theme.of(context).textTheme;
     return Card.outlined(

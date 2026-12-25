@@ -44,7 +44,7 @@ class RemindersScreen extends ConsumerWidget {
                       (ctx) => AlertDialog(
                         title: const Text('On this device'),
                         content: const Text(
-                          'Listening continues in the background until you stop it. Use the app or the Android notification to stop.\n\nAudio stays in memory. Recent transcripts are temporary. Reminders are saved on this phone.\n\nMurmur contacts GitHub or Hugging Face only for downloads you request. Speech processing works offline.',
+                          'Stop listening here or in the Android notification. Audio stays in memory. Speech processing and Gemma run on this phone.\n\nReminders are stored locally. Saving compressed transcript history is optional.\n\nCalendar and Clock sharing are off by default. If enabled, task titles and times go to the chosen app and may sync with your account. Model downloads contact GitHub or Hugging Face.',
                         ),
                         actions: [
                           TextButton(
@@ -86,6 +86,7 @@ class RemindersScreen extends ConsumerWidget {
                     children: [
                       for (final status in [
                         null,
+                        ReminderStatus.review,
                         ReminderStatus.pending,
                         ReminderStatus.snoozed,
                         ReminderStatus.confirmed,
@@ -185,6 +186,54 @@ class RemindersScreen extends ConsumerWidget {
                           final notifier = ref.read(remindersProvider.notifier);
                           final id = reminder.id;
                           if (id == null) return;
+                          if (status == ReminderStatus.pending) {
+                            final now = DateTime.now();
+                            final suggested = reminder.scheduledAt;
+                            final initial =
+                                suggested != null && suggested.isAfter(now)
+                                    ? suggested
+                                    : now.add(const Duration(minutes: 15));
+                            final day = await showDatePicker(
+                              context: context,
+                              initialDate: initial,
+                              firstDate: now,
+                              lastDate: DateTime(now.year + 10),
+                            );
+                            if (day == null || !context.mounted) return;
+                            final clock = await showTimePicker(
+                              context: context,
+                              initialTime: TimeOfDay.fromDateTime(initial),
+                            );
+                            if (clock == null || !context.mounted) return;
+                            final selected = DateTime(
+                              day.year,
+                              day.month,
+                              day.day,
+                              clock.hour,
+                              clock.minute,
+                            );
+                            if (!selected.isAfter(DateTime.now())) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Choose a future time.'),
+                                ),
+                              );
+                              return;
+                            }
+                            final saved = await notifier.add(
+                              reminder.copyWith(
+                                status: ReminderStatus.pending,
+                                scheduledAt: selected,
+                              ),
+                            );
+                            if (context.mounted && saved is Err<void>) {
+                              final message = saved.message;
+                              ScaffoldMessenger.of(
+                                context,
+                              ).showSnackBar(SnackBar(content: Text(message)));
+                            }
+                            return;
+                          }
                           final result =
                               status == ReminderStatus.snoozed
                                   ? await notifier.snooze(

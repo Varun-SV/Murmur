@@ -81,14 +81,22 @@ class RuleEngine {
   }
 
   /// Whisper may return several unrelated sentences in a single window.
-  Iterable<RuleMatch> matches(String text, String language) sync* {
+  Iterable<String> sentences(String text) sync* {
     final normalized = text
         .replaceAll('’', "'")
         .replaceAllMapped(
           RegExp(r'\b([ap])\.\s*m\.', caseSensitive: false),
           (m) => '${m[1]}m',
         );
-    for (final sentence in normalized.split(RegExp(r'[!?.。！？।\n]+'))) {
+    for (final sentence in normalized
+        .replaceAll(RegExp(r'[^!?.。！？।\n]*[?？]'), '')
+        .split(RegExp(r'[!?.。！？।\n]+'))) {
+      if (sentence.trim().isNotEmpty) yield sentence.trim();
+    }
+  }
+
+  Iterable<RuleMatch> matches(String text, String language) sync* {
+    for (final sentence in sentences(text)) {
       final result = match(sentence, language);
       if (result != null) yield result;
     }
@@ -106,6 +114,88 @@ class RuleEngine {
     }
 
     text = text.trim().replaceFirst(RegExp(r'[!?.。！？।]+$'), '');
+    if (text.isEmpty || isNegative(text)) return null;
+    final indian = RegExp('[ऀ-ॿഀ-ൿ]').hasMatch(text);
+    final spoken = TimeParser.findIn(text);
+    final action =
+        (spoken == null ? text : text.replaceFirst(spoken, ' '))
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+    if (spoken != null &&
+        RegExp(r'^remind me to .+', caseSensitive: false).hasMatch(action)) {
+      return RuleMatch(
+        task: action.substring('remind me to '.length),
+        timeStr: spoken,
+        matchedPattern: 'remind me',
+      );
+    }
+    if (RegExp(
+          r"^(?:(?:please )?(?:set |create )?(?:an? )?alarm(?: for)?(?: |$)|wake me (?:up|at)\b)",
+          caseSensitive: false,
+        ).hasMatch(action) ||
+        RegExp(
+          r'(?:अलार्म|अलारम|അലാറം|അലാം|alarm)\s*(?:लगा|सेट|വെ|വയ്|സെറ്റ്|set karo|lagao)',
+          caseSensitive: false,
+        ).hasMatch(action)) {
+      final title =
+          action
+              .replaceFirst(
+                RegExp(
+                  r'^(?:please )?(?:set |create )?(?:an? )?alarm(?: for)?(?: to)?\s*',
+                  caseSensitive: false,
+                ),
+                '',
+              )
+              .trim();
+      return RuleMatch(
+        task: title.isEmpty ? 'Alarm' : title,
+        timeStr: spoken,
+        matchedPattern: 'alarm',
+      );
+    }
+    if (spoken != null &&
+        RegExp(
+          r"^(?:(?:i|we) (?:have|have got|have a|have an)|my|our|there(?:'s| is)) .*(?:meeting|appointment|interview|flight|conference|class|call)\b",
+          caseSensitive: false,
+        ).hasMatch(action)) {
+      return RuleMatch(
+        task: action.replaceFirst(
+          RegExp(r'\s+(?:is|starts|at)$', caseSensitive: false),
+          '',
+        ),
+        timeStr: spoken,
+        matchedPattern: 'event',
+      );
+    }
+    if (indian || language == 'hi' || language == 'ml') {
+      final intent = RegExp(
+        r'(?:याद (?:दिला|रख)|(?:करना|करनी|करने|जाना|खाना|पीना|भेजना|लेना|देना|मिलना|बुलाना|लगाना|उठना|जमा करना|पहुंचना|लाना|बनाना|देखना|पड़ना)\s+(?:है|हैं|होगा)|ഓർ(?:മ്മ|മ)ിപ്പി|ഓർക്കണം|(?:വിളിക്ക|ചെയ്യ|കഴിക്ക|പോക|വാങ്ങ|അയക്ക|എടുക്ക|ഉണര|കാണ|കൊടുക്ക|വര|കുടിക്ക|തര|എഴുന്നേൽക്ക)ണം|വേണം|yaad dila|(?:karna|jana|lena) hai|vilikkanam|cheyyanam)',
+        caseSensitive: false,
+      );
+      if (intent.hasMatch(action) ||
+          (spoken != null &&
+              RegExp(
+                'मीटिंग|अपॉइंटमेंट|മീറ്റിംഗ്|മീറ്റിങ്|അപ്പോയിന്റ്മെന്റ്',
+              ).hasMatch(action))) {
+        final task =
+            action
+                .replaceFirst(RegExp(r'^(?:मुझे|എനിക്ക്)\s+'), '')
+                .replaceFirst(
+                  RegExp(
+                    r'\s+(?:याद दिलाना|याद दिलाओ|ഓർമ്മിപ്പിക്കണം|ഓർമിപ്പിക്കണം)$',
+                  ),
+                  '',
+                )
+                .trim();
+        if (task.isNotEmpty) {
+          return RuleMatch(
+            task: task,
+            timeStr: spoken,
+            matchedPattern: 'indic',
+          );
+        }
+      }
+    }
     final candidates = [
       ...?_patterns[language],
       if (language != 'en') ...?_patterns['en'],
@@ -145,6 +235,16 @@ class RuleEngine {
         }
       }
 
+      if (spoken != null &&
+          (timeStr == null || TimeParser.parse(timeStr) == null)) {
+        timeStr = spoken;
+        task =
+            task
+                .replaceFirst(spoken, ' ')
+                .replaceAll(RegExp(r'\s+'), ' ')
+                .trim();
+      }
+      if (task.isEmpty) continue;
       return RuleMatch(
         task: task,
         timeStr: timeStr,
@@ -153,4 +253,9 @@ class RuleEngine {
     }
     return null;
   }
+
+  static bool isNegative(String text) => RegExp(
+    r"\b(?:don't|do not|never|cancel|delete|no need to|yesterday|already did)\b(?! (?:let me )?forget)|नहीं|मत (?:लगाना|करना|याद)|വേണ്ട|ക്കേണ്ട|അരുത്|റദ്ദാക്ക",
+    caseSensitive: false,
+  ).hasMatch(text);
 }

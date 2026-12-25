@@ -24,10 +24,12 @@ MURMUR_API WhisperContext* whisper_bridge_init(const char* model_path);
  */
 MURMUR_API void whisper_bridge_free(WhisperContext* ctx);
 
-// Select a Whisper language code or "auto" for this session. Set language_pack
+// Select a language code, "mixed" (en/hi/ml), or "auto". Set language_pack
 // to 1 for the specialized Hindi or Malayalam weights, 0 for multilingual.
 // Returns -1 for an invalid code, -2 for an English-only model mismatch.
 MURMUR_API int whisper_bridge_set_language(WhisperContext* ctx, const char* language, int language_pack);
+// Register a verified pack for use after per-phrase language detection.
+MURMUR_API int whisper_bridge_set_pack(WhisperContext* ctx, const char* language, const char* path);
 
 /**
  * Transcribe normalized float32 PCM (16 kHz, mono).

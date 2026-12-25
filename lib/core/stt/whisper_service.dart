@@ -116,9 +116,9 @@ enum _Operation { vad, speaker, transcribe }
 typedef _Request = (_Operation, Object, double, SendPort);
 
 Future<void> _worker(
-  (String, String, bool, SendPort, RootIsolateToken?) args,
+  (String, String, bool, Map<String, String>, SendPort, RootIsolateToken?) args,
 ) async {
-  final (path, language, languagePack, ready, token) = args;
+  final (path, language, languagePack, packs, ready, token) = args;
   final inbox = ReceivePort();
   final vad = VadDetector();
   final speaker = SpeakerEncoder();
@@ -148,6 +148,16 @@ Future<void> _worker(
       }
     } finally {
       malloc.free(code);
+    }
+    for (final pack in packs.entries) {
+      final name = pack.key.toNativeUtf8();
+      final file = pack.value.toNativeUtf8();
+      try {
+        ffi.setPack(ctx, name, file);
+      } finally {
+        malloc.free(name);
+        malloc.free(file);
+      }
     }
     if (token != null) {
       BackgroundIsolateBinaryMessenger.ensureInitialized(token);
@@ -198,6 +208,7 @@ Future<void> _worker(
 
 class WhisperService {
   WhisperService();
+  Map<String, String> automaticModels = const {};
 
   @visibleForTesting
   WhisperService.withWorker(SendPort worker) : _workerPort = worker;
@@ -232,6 +243,7 @@ class WhisperService {
           modelPath,
           language,
           languagePack,
+          automaticModels,
           ready.sendPort,
           RootIsolateToken.instance,
         ),

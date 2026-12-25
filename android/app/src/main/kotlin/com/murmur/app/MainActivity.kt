@@ -12,12 +12,14 @@ class MainActivity : FlutterActivity() {
     private var permissionResult: MethodChannel.Result? = null
     private lateinit var audio: AudioCaptureChannel
     private lateinit var models: ModelChannel
+    private lateinit var plans: PlanChannel
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         audio = AudioCaptureChannel(this)
         audio.register(flutterEngine)
         models = ModelChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        plans = PlanChannel(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     fun startListening(result: MethodChannel.Result) {
@@ -42,6 +44,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 82) plans.onPermission()
         if (requestCode != 81) return
         val result = permissionResult ?: return
         permissionResult = null
@@ -63,6 +66,7 @@ class MainActivity : FlutterActivity() {
         permissionResult = null
         audio.detach()
         models.detach()
+        plans.detach()
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

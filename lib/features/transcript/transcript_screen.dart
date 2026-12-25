@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:murmur/features/listening_panel.dart';
+import 'package:murmur/features/settings/settings_provider.dart';
+import 'package:murmur/features/transcript/history_screen.dart';
 import 'package:murmur/features/transcript/transcript_provider.dart';
 
 class TranscriptScreen extends ConsumerWidget {
@@ -10,10 +12,23 @@ class TranscriptScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final transcripts = ref.watch(transcriptProvider);
+    final history =
+        ref.watch(settingsProvider).valueOrNull?.saveHistory ?? false;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Transcripts'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: 'Saved transcripts',
+            onPressed:
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const HistoryScreen(),
+                  ),
+                ),
+          ),
           if (transcripts.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.delete_sweep_outlined),
@@ -27,11 +42,13 @@ class TranscriptScreen extends ConsumerWidget {
         child: CustomScrollView(
           slivers: [
             const SliverToBoxAdapter(child: ListeningPanel(offerSilero: true)),
-            const SliverToBoxAdapter(
+            SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(20, 6, 20, 18),
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 18),
                 child: Text(
-                  'The last 100 transcripts stay in memory until you clear them or close the app.',
+                  history
+                      ? 'History is on. Tap the clock to browse or delete saved text. Clearing this list only clears the live view.'
+                      : 'The last 100 transcripts stay in memory. Saving new history is off.',
                 ),
               ),
             ),

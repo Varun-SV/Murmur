@@ -59,8 +59,12 @@ class _Audio extends AudioCaptureService {
 
 class _Models extends ModelManager {
   @override
-  Future<bool> available(String path) async =>
-      const {'whisper.bin', 'whisper-hi.bin', 'whisper-ml.bin'}.contains(path);
+  Future<bool> available(String path) async => const {
+    'whisper.bin',
+    'whisper-hi.bin',
+    'whisper-ml.bin',
+    'local.task',
+  }.contains(path);
 
   @override
   Future<Result<String?>> importModel(ModelType model) async =>
@@ -120,6 +124,13 @@ class _Speech extends WhisperService {
 }
 
 class _Store extends ReminderDao {
+  final sharing = <int, String>{};
+  @override
+  Future<Result<void>> recordSharing(int id, String result) async {
+    sharing[id] = result;
+    return const Ok(null);
+  }
+
   final rows = <Reminder>[];
   @override
   Future<Result<int>> insert(Reminder reminder) async {
@@ -146,15 +157,18 @@ class _Store extends ReminderDao {
 
 class _Scheduler extends SchedulerService {
   final alarms = <int, DateTime>{};
+  final ringing = <int>{};
   bool fail = false;
   @override
   Future<Result<void>> scheduleReminder(
     int id,
     String task,
-    DateTime when,
-  ) async {
+    DateTime when, {
+    bool alarm = false,
+  }) async {
     if (fail) return const Err('Scheduling failed');
     alarms[id] = when;
+    if (alarm) ringing.add(id);
     return const Ok(null);
   }
 
@@ -260,6 +274,235 @@ void main() {
     expect(speech.initializedLanguage, 'auto');
     expect(speech.initializedModel, 'whisper.bin');
   });
+
+  test(
+    'Mixed mode keeps one base and both enabled language paths across restarts',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'model_path': 'whisper.bin',
+        'speech_language': 'mixed',
+        'whisper_hi_path': 'whisper-hi.bin',
+        'whisper_hi_enabled': true,
+        'whisper_ml_path': 'whisper-ml.bin',
+        'whisper_ml_enabled': true,
+      });
+      await pipeline.startPipeline();
+      expect(speech.initializedLanguage, 'mixed');
+      expect(speech.initializedModel, 'whisper.bin');
+      expect(speech.automaticModels, {
+        'hi': 'whisper-hi.bin',
+        'ml': 'whisper-ml.bin',
+      });
+    },
+  );
+
+  test(
+    'Auto-detect offers the worker only installed enabled language models',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'model_path': 'whisper.bin',
+        'speech_language': 'auto',
+        'whisper_hi_path': 'whisper-hi.bin',
+        'whisper_hi_enabled': true,
+        'whisper_ml_path': 'whisper-ml.bin',
+        'whisper_ml_enabled': false,
+      });
+      await pipeline.startPipeline();
+      expect(speech.initializedLanguage, 'auto');
+      expect(speech.automaticModels, {'hi': 'whisper-hi.bin'});
+      await pipeline.stopPipeline();
+      await container.read(settingsProvider.notifier).setSpeechLanguage('ml');
+      await pipeline.startPipeline();
+      expect(speech.automaticModels, isEmpty);
+    },
+  );
+
+  testWidgets('optional calendar, clock and history controls are visible', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      UncontrolledProviderScope(container: container, child: const MurmurApp()),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Calendar, alarms & history'), findsOneWidget);
+    await tester.tap(find.text('Calendar, alarms & history'));
+    await tester.pumpAndSettle();
+    expect(find.text('Use Android Clock'), findsOneWidget);
+    final list = find.byType(ListView).last;
+    await tester.drag(list, const Offset(0, -410));
+    await tester.pumpAndSettle();
+    expect(find.text('Calendar'), findsOneWidget);
+    expect(find.text('Save transcript history'), findsOneWidget);
+    expect(
+      tester.widgetList<Switch>(find.byType(Switch)).every((s) => !s.value),
+      isTrue,
+    );
+    await tester.tap(find.text('Save transcript history'));
+    await tester.pumpAndSettle();
+    expect(container.read(settingsProvider).requireValue.saveHistory, isTrue);
+    expect(container.read(settingsProvider).requireValue.historyMb, 250);
+  });
+
+  test(
+    'a command and a mixed-language follow-up yield one scheduled reminder',
+    () async {
+      await pipeline.startPipeline();
+      for (final sentence in [
+        'Remind me',
+        'നാളെ രാവിലെ 9 മണിക്ക് call the doctor',
+        'നാളെ രാവിലെ 9 മണിക്ക് call the doctor',
+      ]) {
+        audio.chunks.add(Uint8List(6400));
+        speech.transcript = TranscriptResult(
+          text: sentence,
+          language: 'en',
+          confidence: .88,
+        );
+        await pipeline.processWindow(manual: true);
+      }
+      expect(db.rows, hasLength(1));
+      final created = db.rows.single.createdAt;
+      expect(
+        scheduler.alarms[1],
+        DateTime(created.year, created.month, created.day + 1, 9),
+      );
+      expect(db.rows.single.task, contains('doctor'));
+    },
+  );
+
+  test('separate pauses are preserved while Whisper is still busy', () async {
+    await pipeline.startPipeline();
+    final pending = Completer<Result<TranscriptResult?>>();
+    speech.waiting = pending;
+    final first = pipeline.processWindow();
+    for (var i = 0; i < 2; i++) {
+      audio.chunks.add(Uint8List(16000)..fillRange(0, 16000, 12));
+      audio.chunks.add(Uint8List(44000));
+    }
+    expect(speech.calls, 1);
+    speech.waiting = null;
+    speech.transcript = null;
+    pending.complete(const Ok(null));
+    await first;
+    await Future<void>.delayed(Duration.zero);
+    expect(speech.calls, 3);
+    expect(speech.samples, lessThan(16000));
+  });
+
+  test(
+    'Gemma recovers missed actions for review without blocking the next alarm',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'model_path': 'whisper.bin',
+        'gemma_model_path': 'local.task',
+        'llm_enabled': true,
+      });
+      final response = Completer<void>();
+      messenger.setMockMethodCallHandler(models, (call) async {
+        if (call.method == 'unload') return null;
+        await response.future;
+        return '{"task":"bring the umbrella","time_str":"tomorrow","confidence":0.97}';
+      });
+      speech.transcript = const TranscriptResult(
+        text: 'Perhaps bring the umbrella tomorrow.',
+        language: 'en',
+        confidence: .93,
+      );
+      await pipeline.startPipeline();
+      final missed = pipeline.processWindow(manual: true);
+      await Future<void>.delayed(Duration.zero);
+      speech.transcript = const TranscriptResult(
+        text: 'Set an alarm for tomorrow at 9 am',
+        language: 'en',
+        confidence: .93,
+      );
+      audio.chunks.add(Uint8List(6400));
+      await pipeline.processWindow(manual: true);
+      final scheduledBeforeResponse = scheduler.alarms.length;
+      response.complete();
+      await missed;
+      await Future<void>.delayed(Duration.zero);
+      expect(scheduledBeforeResponse, 1);
+      expect(db.rows.last.status.name, 'review');
+      expect(scheduler.alarms, hasLength(1));
+      expect(notifications.shown, isEmpty);
+    },
+  );
+
+  for (final words in [
+    'Set an alarm for tomorrow',
+    'Set an alarm for tomorrow at 7',
+    'Remind me to call Sam tomorrow evening',
+    'शायद कल सुबह नौ बजे डॉक्टर को फोन करना है',
+    'Remind me to call at 9 am or 11 am',
+  ]) {
+    test('ambiguous action stays in review — $words', () async {
+      speech.transcript = TranscriptResult(
+        text: words,
+        language: 'en',
+        confidence: .95,
+      );
+      await pipeline.startPipeline();
+      await pipeline.processWindow(manual: true);
+      expect(db.rows.single.status, ReminderStatus.review);
+      expect(scheduler.alarms, isEmpty);
+      expect(notifications.shown, isEmpty);
+    });
+  }
+
+  test('weak timed matches do not schedule or export automatically', () async {
+    speech.transcript = const TranscriptResult(
+      text: 'Set an alarm for tomorrow at 9 am',
+      language: 'en',
+      confidence: .16,
+    );
+    await pipeline.startPipeline();
+    await pipeline.processWindow(manual: true);
+    expect(db.rows.single.status.name, 'review');
+    expect(scheduler.alarms, isEmpty);
+    expect(notifications.shown, isEmpty);
+  });
+
+  test(
+    'opted-in actions share only the approved title and time, and uncertain speech stays local',
+    () async {
+      const plans = MethodChannel('com.murmur.plans');
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(plans, (call) async {
+        calls.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(plans, null));
+      SharedPreferences.setMockInitialValues({
+        'model_path': 'whisper.bin',
+        'calendar_id': 8,
+        'calendar_name': 'Work',
+        'use_clock': true,
+      });
+      await pipeline.startPipeline();
+      for (final (phrase, confidence) in [
+        ('Private talk. Remind me to check the oven in 10 minutes.', .95),
+        ('Set an alarm for tomorrow at 9 AM.', .96),
+        ('I must call Pat tomorrow.', .21),
+      ]) {
+        audio.chunks.add(Uint8List(6400));
+        speech.transcript = TranscriptResult(
+          text: phrase,
+          language: 'en',
+          confidence: confidence,
+        );
+        await pipeline.processWindow(manual: true);
+      }
+      expect(calls.map((e) => e.method), ['event', 'clock']);
+      expect((calls.first.arguments as Map)['title'], 'check the oven');
+      expect(calls.first.arguments.toString(), isNot(contains('Private')));
+      expect(scheduler.ringing, {2});
+      expect(db.sharing, {1: 'event', 2: 'clock'});
+      expect(db.rows.last.status, ReminderStatus.review);
+    },
+  );
 
   test(
     'downloads activate only for the matching language and preserve Base',
@@ -756,7 +999,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Redownload · 148 MB'));
+      await tester.tap(find.text('Redownload · 60 MB'));
       await tester.pumpAndSettle();
       await messenger.handlePlatformMessage(
         models.name,
@@ -764,9 +1007,11 @@ void main() {
         (_) {},
       );
       await tester.pumpAndSettle();
-      expect(find.text('45% of 148 MB'), findsOneWidget);
+      expect(find.text('45% of 60 MB'), findsOneWidget);
       await pipeline.startPipeline();
       expect(audio.chunks.hasListener, isFalse);
+      await tester.ensureVisible(find.text('Cancel'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(container.read(modelTransferProvider), isNull);
@@ -774,7 +1019,7 @@ void main() {
         container.read(settingsProvider).requireValue.whisperModelPath,
         'whisper.bin',
       );
-      expect(find.text('Redownload · 148 MB'), findsOneWidget);
+      expect(find.text('Redownload · 60 MB'), findsOneWidget);
     },
   );
 
@@ -860,6 +1105,11 @@ void main() {
     expect(audio.chunks.hasListener, isFalse);
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Whisper'),
+      180,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('Whisper'), findsOneWidget);
     await tester.tap(find.text('Transcripts'));
     await tester.pumpAndSettle();

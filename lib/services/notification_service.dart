@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
@@ -79,4 +80,34 @@ class NotificationService {
   }
 
   Future<void> cancel(int id) => _plugin.cancel(id);
+
+  Future<Result<void>> ring(int id, String task) async {
+    try {
+      final android = AndroidNotificationDetails(
+        'murmur_alarms',
+        'Alarms',
+        importance: Importance.max,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.alarm,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
+        sound: const UriAndroidNotificationSound(
+          'content://settings/system/alarm_alert',
+        ),
+        additionalFlags: Int32List.fromList([
+          4,
+        ]), // FLAG_INSISTENT until dismissed or timed out.
+        timeoutAfter: 60000,
+        autoCancel: true,
+      );
+      await _plugin.show(
+        id,
+        'Murmur alarm',
+        task,
+        NotificationDetails(android: android),
+      );
+      return const Ok(null);
+    } catch (error) {
+      return showImmediate(id, task);
+    }
+  }
 }

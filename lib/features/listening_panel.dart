@@ -136,8 +136,12 @@ class ListeningPanel extends ConsumerWidget {
       PipelineStarting() => 'Loading the speech model on this device.',
       PipelineStopping() => 'Releasing the microphone.',
       _ when setup && includeVad =>
-        'Whisper transcribes speech and Silero VAD skips silence. Download both (150 MB) to listen offline.',
-      _ when setup => 'Download Whisper (148 MB) for offline transcripts.',
+        'Whisper transcribes speech and Silero VAD skips silence. Download both (62 MB) to listen offline.',
+      _ when setup => 'Download Whisper (60 MB) for offline transcripts.',
+      _
+          when language == 'mixed' &&
+              (settings.valueOrNull?.enabledPacks.length ?? 0) < 2 =>
+        'Mixed uses Base. Download the Hindi and Malayalam models in Settings for better results.',
       _ when offerPack =>
         'Whisper Base is ready. For better results in the original script, download ${pack.label}.',
       _ when addSilero =>

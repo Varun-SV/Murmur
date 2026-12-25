@@ -73,7 +73,7 @@ Future<void> chooseSpeechLanguage(BuildContext context, WidgetRef ref) async {
                                     subtitle:
                                         entry.key == 'auto'
                                             ? const Text(
-                                              'Detect each phrase separately',
+                                              'Switch between phrases using Base and enabled language models',
                                             )
                                             : null,
                                     selected: active,

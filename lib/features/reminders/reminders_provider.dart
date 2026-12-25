@@ -6,6 +6,8 @@ import 'package:murmur/data/database/reminder_dao.dart';
 import 'package:murmur/data/models/reminder.dart';
 import 'package:murmur/services/notification_service.dart';
 import 'package:murmur/services/scheduler_service.dart';
+import 'package:murmur/services/plan_service.dart';
+import 'package:murmur/features/settings/settings_provider.dart';
 
 final reminderFilterProvider = StateProvider<ReminderStatus?>((ref) => null);
 final remindersProvider =
@@ -33,15 +35,31 @@ class RemindersNotifier extends AsyncNotifier<List<Reminder>> {
     final result = await ref.read(reminderDaoProvider).insert(reminder);
     if (result is! Ok<int>) return const Err('Could not save the reminder.');
     final id = result.value;
+    if (reminder.status == ReminderStatus.review) {
+      await refresh();
+      return const Ok(null);
+    }
     final time = reminder.scheduledAt;
     final delivery =
         time != null && time.isAfter(DateTime.now())
             ? await ref
                 .read(schedulerServiceProvider)
-                .scheduleReminder(id, reminder.task, time)
+                .scheduleReminder(
+                  id,
+                  reminder.task,
+                  time,
+                  alarm: reminder.isAlarm,
+                )
             : await ref
                 .read(notificationServiceProvider)
                 .showImmediate(id, reminder.task);
+    if (delivery.isOk && time != null) {
+      final settings = await ref.read(settingsProvider.future);
+      final shared = await PlanService.share(reminder, settings);
+      if (shared != null) {
+        await ref.read(reminderDaoProvider).recordSharing(id, shared);
+      }
+    }
     await refresh();
     if (!delivery.isOk) {
       return const Err(
@@ -64,7 +82,12 @@ class RemindersNotifier extends AsyncNotifier<List<Reminder>> {
     if (id == null) return const Err('Missing reminder.');
     final next = DateTime.now().add(by);
     final scheduler = ref.read(schedulerServiceProvider);
-    final result = await scheduler.scheduleReminder(id, reminder.task, next);
+    final result = await scheduler.scheduleReminder(
+      id,
+      reminder.task,
+      next,
+      alarm: reminder.isAlarm,
+    );
     if (!result.isOk) return result;
     final saved = await ref
         .read(reminderDaoProvider)
@@ -73,7 +96,12 @@ class RemindersNotifier extends AsyncNotifier<List<Reminder>> {
       await scheduler.cancel(id);
       final original = reminder.scheduledAt;
       if (original != null && original.isAfter(DateTime.now())) {
-        await scheduler.scheduleReminder(id, reminder.task, original);
+        await scheduler.scheduleReminder(
+          id,
+          reminder.task,
+          original,
+          alarm: reminder.isAlarm,
+        );
       }
       return const Err('Could not save the snooze.');
     }

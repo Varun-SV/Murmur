@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +15,7 @@ import 'package:murmur/core/result.dart';
 import 'package:murmur/core/stt/speaker_registry.dart';
 import 'package:murmur/core/stt/whisper_service.dart';
 import 'package:murmur/data/models/reminder.dart';
+import 'package:murmur/data/database/history_store.dart';
 import 'package:murmur/features/reminders/reminders_provider.dart';
 import 'package:murmur/features/settings/settings_provider.dart';
 import 'package:murmur/features/speakers/speakers_provider.dart';
@@ -72,10 +75,16 @@ class PipelineNotifier extends Notifier<PipelineState> {
   late WhisperService _speech;
   final _ring = RingBuffer();
   final _window = SpeechWindow();
+  // Preserve pause boundaries even while the previous language is decoding.
+  final _waiting = Queue<({Int16List clip, DateTime timestamp, bool manual})>();
+  final _reviews = Queue<Future<void> Function()>();
+  bool _overflow = false;
   int _ticksWithoutAudio = 0;
   int _processingSeconds = 0;
   bool _receivedAudio = false;
   final _rules = RuleEngine();
+  TranscriptEntry? _previous;
+  final _recentTasks = <String, DateTime>{};
   final _speakers = SpeakerRegistry();
   final _unavailable = <String>{};
   LlmExtractor? _extractor;
@@ -121,6 +130,18 @@ class PipelineNotifier extends Notifier<PipelineState> {
         return _stop('Could not load reminder rules.');
       }
       if (!_current(session)) return;
+      final packs = <String, String>{};
+      if (settings.speechLanguage == 'auto' ||
+          settings.speechLanguage == 'mixed') {
+        for (final pack in settings.enabledPacks) {
+          final code = pack.language;
+          if (code != null && await models.available(settings.path(pack))) {
+            packs[code] = settings.path(pack);
+          }
+          if (!_current(session)) return;
+        }
+      }
+      _speech.automaticModels = packs;
       final init = await _speech.initialize(
         settings.activeWhisperPath,
         language: settings.speechLanguage,
@@ -233,7 +254,9 @@ class PipelineNotifier extends Notifier<PipelineState> {
 
   Future<void> processWindow({bool manual = false}) async {
     final current = state;
-    if (current is! PipelineRecording || current.busy) return;
+    if (current is! PipelineRecording || (current.busy && !_window.ready)) {
+      return;
+    }
     if (_ring.isEmpty) {
       if (manual) {
         state = PipelineRecording(
@@ -249,6 +272,7 @@ class PipelineNotifier extends Notifier<PipelineState> {
         _window.flatSamples >= _ring.count && _ring.count >= SpeechWindow.rate;
     final clip = _window.finish(_ring.flush());
     if (silent) {
+      if (current.busy) return;
       state = PipelineRecording(
         unavailable: current.unavailable,
         warning: current.warning,
@@ -256,8 +280,26 @@ class PipelineNotifier extends Notifier<PipelineState> {
       );
       return;
     }
+    if (_waiting.length >= 3) {
+      _overflow = true;
+      return;
+    }
+    _waiting.add((clip: clip, timestamp: timestamp, manual: manual));
+    if (current.busy) return;
+    while (_current(session) && _waiting.isNotEmpty) {
+      final next = _waiting.removeFirst();
+      await _decode(next.clip, next.timestamp, next.manual, session);
+    }
+  }
+
+  Future<void> _decode(
+    Int16List clip,
+    DateTime timestamp,
+    bool manual,
+    int session,
+  ) async {
     _processingSeconds = 0;
-    state = PipelineRecording(busy: true, unavailable: current.unavailable);
+    state = PipelineRecording(busy: true, unavailable: _unavailable.toList());
     String? warning;
     String? feedback;
     try {
@@ -278,6 +320,7 @@ class PipelineNotifier extends Notifier<PipelineState> {
             );
             warning = issue;
             feedback = switch (count) {
+              -1 => 'Possible reminder. Check Needs review in Reminders.',
               0 => 'Speech transcribed. No reminder found.',
               1 => 'Reminder saved. See Reminders for the time.',
               _ => '$count reminders saved.',
@@ -296,7 +339,13 @@ class PipelineNotifier extends Notifier<PipelineState> {
       warning = 'Could not process the last phrase. Try again.';
     } finally {
       if (_current(session)) {
+        if (_overflow && _waiting.isEmpty) {
+          warning =
+              'The device fell behind and missed speech. Check Transcripts or use a smaller model.';
+          _overflow = false;
+        }
         state = PipelineRecording(
+          busy: _waiting.isNotEmpty,
           unavailable: _unavailable.toList(),
           warning: warning,
           feedback: feedback,
@@ -321,58 +370,174 @@ class PipelineNotifier extends Notifier<PipelineState> {
         ref.read(speakersProvider.notifier).add(speaker);
       }
     }
-    ref
-        .read(transcriptProvider.notifier)
-        .add(
-          TranscriptEntry(
-            text: tr.text,
-            language: tr.language,
-            confidence: tr.confidence,
-            timestamp: timestamp,
-            speakerId: speakerId,
-          ),
-        );
-
+    final entry = TranscriptEntry(
+      text: tr.text,
+      language: tr.language,
+      confidence: tr.confidence,
+      timestamp: timestamp,
+      speakerId: speakerId,
+    );
+    ref.read(transcriptProvider.notifier).add(entry);
     String? warning;
-    var count = 0;
-    for (final match in _rules.matches(tr.text, tr.language)) {
-      if (!_current(session)) break;
-      var task = match.task;
-      var time = match.timeStr;
-      var confidence = tr.confidence;
-      final extractor = _extractor;
-      if (extractor != null) {
-        final refined = await extractor.refine(tr.text, match);
-        if (!_current(session)) break;
-        switch (refined) {
-          case Ok(:final value):
-            task = value.task;
-            confidence = value.confidence;
-            // Preserve an explicit time if the generated response drops it.
-            time ??= value.timeStr;
-          case Err():
-            _unavailable.add('Gemma');
-            _extractor = null;
-            unawaited(extractor.dispose());
-        }
+    final options = ref.read(settingsProvider).valueOrNull;
+    if (options != null && options.saveHistory) {
+      try {
+        await HistoryStore.save(entry, options.historyMb);
+      } catch (_) {
+        warning = 'Transcript history could not be saved. Check free storage.';
       }
+      if (!_current(session)) return (null, 0);
+    }
+    final previous = _previous;
+    _previous = entry;
+    final context =
+        previous != null &&
+                previous.speakerId == speakerId &&
+                timestamp.difference(previous.timestamp) <
+                    const Duration(seconds: 35)
+            ? previous.text
+            : null;
+    var words = tr.text;
+    if (context != null &&
+        RegExp(
+          r"^(?:remind me(?: to)?|don't forget to|मुझे याद दिलाना|എന്നെ ഓർമ്മിപ്പിക്കണം)[.?!। ]*$",
+          caseSensitive: false,
+        ).hasMatch(context.trim()) &&
+        !RuleEngine.isNegative(words)) {
+      words = 'Remind me to $words';
+    }
+
+    var count = 0;
+    var review = false;
+    final missed = <String>[];
+    final matches = <(RuleMatch, bool)>[];
+    for (final sentence in _rules.sentences(words)) {
+      final found = _rules.match(sentence, tr.language);
+      if (found != null) {
+        matches.add((
+          found,
+          TimeParser.needsReview(
+            sentence,
+            found.timeStr,
+            alarm: found.matchedPattern == 'alarm',
+          ),
+        ));
+      } else if (!RuleEngine.isNegative(sentence) && sentence.length >= 8) {
+        missed.add(sentence);
+      }
+    }
+    Future<void> save(
+      RuleMatch match,
+      double confidence, {
+      bool uncertain = false,
+    }) async {
+      final time = match.timeStr;
+      final when = time == null ? null : TimeParser.parse(time, now: timestamp);
+      final alarm = match.matchedPattern == 'alarm';
+      final needsReview =
+          uncertain ||
+          confidence < 0.45 ||
+          (when == null &&
+              (alarm ||
+                  time != null ||
+                  RegExp(r'\b(?:at|by|in)\s+\d').hasMatch(match.task))) ||
+          (when != null && !when.isAfter(timestamp));
+      _recentTasks.removeWhere(
+        (_, t) => timestamp.difference(t) > const Duration(seconds: 45),
+      );
+      final key =
+          '$speakerId|${match.task.toLowerCase()}|${time?.toLowerCase()}';
+      if (_recentTasks.containsKey(key)) return;
       final reminder = Reminder(
-        task: task,
+        task: match.task,
         timeStr: time,
-        scheduledAt:
-            time == null ? null : TimeParser.parse(time, now: timestamp),
+        scheduledAt: when,
+        isAlarm: alarm,
+        status: needsReview ? ReminderStatus.review : ReminderStatus.pending,
         speakerId: speakerId,
         language: tr.language,
         confidence: confidence,
-        // Never persist unrelated conversation from the same audio window.
-        transcriptSnippet: null,
         createdAt: timestamp,
       );
-      final saved = await ref.read(remindersProvider.notifier).add(reminder);
-      if (saved case Err(:final message)) warning = message;
-      if (saved.isOk) count++;
+      final result = await ref.read(remindersProvider.notifier).add(reminder);
+      if (result case Err(:final message)) {
+        warning = message;
+        return;
+      }
+      if (!_current(session)) return;
+      _recentTasks[key] = timestamp;
+      if (needsReview) {
+        review = true;
+      } else {
+        count++;
+      }
     }
-    return (warning, count);
+
+    for (final (match, uncertain) in matches) {
+      if (!_current(session)) break;
+      await save(match, tr.confidence, uncertain: uncertain);
+    }
+    final extractor = _extractor;
+    if (_current(session) &&
+        extractor != null &&
+        missed.isNotEmpty &&
+        _reviews.length < 3) {
+      final speech = missed.join('. ');
+      _reviews.add(() async {
+        final result = await extractor.recover(speech, previous: context);
+        if (!_current(session)) return;
+        if (result case Ok(:final value)) {
+          if (value != null) {
+            await save(
+              RuleMatch(
+                task: value.task,
+                timeStr: value.timeStr ?? TimeParser.findIn(speech),
+                matchedPattern:
+                    RegExp(
+                          r'\balarm\b|अलार्म|അലാറം',
+                          caseSensitive: false,
+                        ).hasMatch(speech)
+                        ? 'alarm'
+                        : 'gemma',
+              ),
+              value.confidence,
+              uncertain: true,
+            );
+          }
+          final current = state;
+          if (_current(session) &&
+              current is PipelineRecording &&
+              !current.busy &&
+              review) {
+            state = PipelineRecording(
+              unavailable: current.unavailable,
+              warning: warning ?? current.warning,
+              feedback: 'Possible reminder. Check Needs review in Reminders.',
+            );
+          }
+        } else {
+          _unavailable.add('Gemma');
+          _extractor = null;
+          unawaited(extractor.dispose());
+        }
+      });
+      if (_reviews.length == 1) unawaited(_reviewMisses(session));
+    }
+    return (warning, review && count == 0 ? -1 : count);
+  }
+
+  // A slow Gemma call must never stall recognition or the next clear alarm.
+  Future<void> _reviewMisses(int session) async {
+    while (_current(session) && _extractor != null && _reviews.isNotEmpty) {
+      try {
+        await _reviews.first();
+      } catch (error) {
+        _log.warning('Could not review speech with Gemma.');
+      }
+      if (!_current(session)) return;
+      _reviews.removeFirst();
+      if (_extractor == null) _reviews.clear();
+    }
   }
 
   Future<void> stopPipeline() => _stop(null);
@@ -425,6 +590,11 @@ class PipelineNotifier extends Notifier<PipelineState> {
   }
 
   Future<String?> _release() async {
+    _waiting.clear();
+    _reviews.clear();
+    _overflow = false;
+    _previous = null;
+    _recentTasks.clear();
     _timer?.cancel();
     _timer = null;
     final sub = _subscription;

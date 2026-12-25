@@ -1,0 +1,143 @@
+// Convert only the words inside a time expression. Leave the task in the
+// speaker's language and preserve the original spoken time on the reminder.
+class SpokenTime {
+  static const _words = {
+    'कल': 'tomorrow',
+    'kal': 'tomorrow',
+    'നാളെ': 'tomorrow',
+    'naale': 'tomorrow',
+    'nale': 'tomorrow',
+    'आज': 'today',
+    'aaj': 'today',
+    'ഇന്ന്': 'today',
+    'innu': 'today',
+    'सुबह': 'am',
+    'सवेरे': 'am',
+    'subah': 'am',
+    'രാവിലെ': 'am',
+    'ravile': 'am',
+    'raavile': 'am',
+    'morning': 'am',
+    'शाम': 'pm',
+    'रात': 'pm',
+    'दोपहर': 'pm',
+    'shaam': 'pm',
+    'sham': 'pm',
+    'raat': 'pm',
+    'വൈകിട്ട്': 'pm',
+    'വൈകുന്നേരം': 'pm',
+    'വൈകീട്ട്': 'pm',
+    'രാത്രി': 'pm',
+    'ഉച്ചയ്ക്ക്': 'pm',
+    'evening': 'pm',
+    'afternoon': 'pm',
+    'night': 'pm',
+    'बजे': 'clock',
+    'बजकर': 'clock',
+    'baje': 'clock',
+    'മണിക്ക്': 'clock',
+    'മണി': 'clock',
+    'മണിയ്ക്ക്': 'clock',
+    'manikku': 'clock',
+    'manik': 'clock',
+    'मिनट': 'minutes',
+    'മിനിറ്റ്': 'minutes',
+    'മിനിറ്റിനു': 'minutes',
+    'മിനിറ്റിന്': 'minutes',
+    'घंटे': 'hours',
+    'घंटा': 'hours',
+    'മണിക്കൂർ': 'hours',
+    'മണിക്കൂറിന്': 'hours',
+    'बाद': 'later',
+    'में': 'later',
+    'baad': 'later',
+    'കഴിഞ്ഞ്': 'later',
+    'ശേഷം': 'later',
+    'एक': '1',
+    'दो': '2',
+    'तीन': '3',
+    'चार': '4',
+    'पांच': '5',
+    'पाँच': '5',
+    'छह': '6',
+    'छः': '6',
+    'सात': '7',
+    'आठ': '8',
+    'नौ': '9',
+    'दस': '10',
+    'ग्यारह': '11',
+    'बारह': '12',
+    'पंद्रह': '15',
+    'बीस': '20',
+    'तीस': '30',
+    'ഒരു': '1',
+    'ഒന്ന്': '1',
+    'ഒന്നിന്': '1',
+    'രണ്ട്': '2',
+    'രണ്ടു': '2',
+    'മൂന്ന്': '3',
+    'നാല്': '4',
+    'അഞ്ച്': '5',
+    'ആറ്': '6',
+    'ഏഴ്': '7',
+    'എട്ട്': '8',
+    'ഒമ്പത്': '9',
+    'ഒൻപത്': '9',
+    'ഒന്‍പത്': '9',
+    'പത്ത്': '10',
+    'പതിനൊന്ന്': '11',
+    'പന്ത്രണ്ട്': '12',
+    'പതിനഞ്ച്': '15',
+    'ഇരുപത്': '20',
+    'മുപ്പത്': '30',
+    'ek': '1',
+    'do': '2',
+    'teen': '3',
+    'chaar': '4',
+    'paanch': '5',
+    'chhe': '6',
+    'saat': '7',
+    'aath': '8',
+    'nau': '9',
+    'das': '10',
+    'सोमवार': 'monday',
+    'मंगलवार': 'tuesday',
+    'बुधवार': 'wednesday',
+    'गुरुवार': 'thursday',
+    'शुक्रवार': 'friday',
+    'शनिवार': 'saturday',
+    'रविवार': 'sunday',
+    'തിങ്കളാഴ്ച': 'monday',
+    'ചൊവ്വാഴ്ച': 'tuesday',
+    'ബുധനാഴ്ച': 'wednesday',
+    'വ്യാഴാഴ്ച': 'thursday',
+    'വെള്ളിയാഴ്ച': 'friday',
+    'ശനിയാഴ്ച': 'saturday',
+    'ഞായറാഴ്ച': 'sunday',
+  };
+  static String digits(String text) =>
+      text.replaceAllMapped(RegExp('[०-९൦-൯]'), (m) {
+        final n = m[0]!.codeUnitAt(0);
+        return (n - (n >= 0xd66 ? 0xd66 : 0x966)).toString();
+      });
+
+  static String normalize(String text) {
+    final s = digits(text.toLowerCase().trim())
+        .replaceAll(RegExp(r'[.,]'), '')
+        .replaceAllMapped(RegExp(r'(\d)(?=बजे|മണിക്ക്)'), (m) => '${m[1]} ')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    final mapped = s.split(' ').map((w) => _words[w] ?? w).join(' ');
+    final duration = RegExp(
+      r'^(\S+) (minutes|hours)(?: के| ke)? later$',
+    ).firstMatch(mapped);
+    if (duration != null) return 'in ${duration[1]} ${duration[2]}';
+    final clock = mapped
+        .replaceAll(' clock', '')
+        .replaceAll(' at am ', ' am ')
+        .replaceAll(' at pm ', ' pm ');
+    return clock.replaceFirstMapped(
+      RegExp(r'(^| )(am|pm) (?:at )?(\d{1,2}(?::\d\d)?|[a-z]+)(?: \2)?$'),
+      (m) => '${m[1]}${m[3]} ${m[2]}',
+    );
+  }
+}

@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-enum ReminderStatus { pending, confirmed, dismissed, snoozed }
+enum ReminderStatus { pending, confirmed, dismissed, snoozed, review }
 
 @immutable
 class Reminder {
@@ -14,6 +14,8 @@ class Reminder {
     required this.confidence,
     this.transcriptSnippet,
     this.status = ReminderStatus.pending,
+    this.isAlarm = false,
+    this.sharedWith,
     required this.createdAt,
   });
 
@@ -26,6 +28,8 @@ class Reminder {
   final double confidence;
   final String? transcriptSnippet;
   final ReminderStatus status;
+  final bool isAlarm;
+  final String? sharedWith;
   final DateTime createdAt;
 
   factory Reminder.fromMap(Map<String, dynamic> map) {
@@ -34,6 +38,8 @@ class Reminder {
     return Reminder(
       id: map['id'] as int?,
       task: map['task'] as String,
+      isAlarm: map['is_alarm'] == 1,
+      sharedWith: map['shared_with'] as String?,
       timeStr: map['time_str'] as String?,
       scheduledAt:
           scheduledAtMs != null
@@ -55,6 +61,8 @@ class Reminder {
     return {
       if (id != null) 'id': id,
       'task': task,
+      'is_alarm': isAlarm ? 1 : 0,
+      'shared_with': sharedWith,
       'time_str': timeStr,
       'scheduled_at': scheduledAt?.millisecondsSinceEpoch,
       'speaker_id': speakerId,
@@ -81,6 +89,8 @@ class Reminder {
     return Reminder(
       id: id ?? this.id,
       task: task ?? this.task,
+      isAlarm: isAlarm,
+      sharedWith: sharedWith,
       timeStr: timeStr ?? this.timeStr,
       scheduledAt: scheduledAt ?? this.scheduledAt,
       speakerId: speakerId ?? this.speakerId,

@@ -11,6 +11,20 @@ final reminderDaoProvider = Provider<ReminderDao>((ref) => ReminderDao());
 final _log = Logger('ReminderDao');
 
 class ReminderDao {
+  Future<Result<void>> recordSharing(int id, String result) async {
+    try {
+      await (await _db).update(
+        'reminders',
+        {'shared_with': result},
+        where: 'id=?',
+        whereArgs: [id],
+      );
+      return const Ok(null);
+    } catch (error) {
+      return Err('Unable to record sharing status.', cause: error);
+    }
+  }
+
   Future<Database> get _db => AppDatabase.database;
 
   Future<Result<int>> insert(Reminder reminder) async {

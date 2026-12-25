@@ -17,8 +17,9 @@ internal class ModelDownload(private val asset: Asset) {
             "79fb5eabc61418cb4d33d8fd826750b1285fdccd/"
         val catalog = mapOf(
             "whisper" to Asset(
-                RELEASE + "ggml-base.bin", 147951465,
-                "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/" +
+                    "5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin?download=true",
+                59707625, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
             ),
             "whisperHindi" to Asset(
                 INDIC + "ggml-hindi-small-q5_1.bin?download=true",
