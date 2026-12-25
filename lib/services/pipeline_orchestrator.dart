@@ -436,6 +436,7 @@ class PipelineNotifier extends Notifier<PipelineState> {
       final alarm = match.matchedPattern == 'alarm';
       final needsReview =
           uncertain ||
+          match.matchedPattern == 'proposal' ||
           confidence < 0.45 ||
           (when == null &&
               (alarm ||
@@ -478,11 +479,10 @@ class PipelineNotifier extends Notifier<PipelineState> {
       await save(match, tr.confidence, uncertain: uncertain);
     }
     final extractor = _extractor;
-    if (_current(session) &&
-        extractor != null &&
-        missed.isNotEmpty &&
-        _reviews.length < 3) {
-      final speech = missed.join('. ');
+    for (final speech in missed) {
+      if (!_current(session) || extractor == null || _reviews.length >= 3) {
+        break;
+      }
       _reviews.add(() async {
         final result = await extractor.recover(speech, previous: context);
         if (!_current(session)) return;
@@ -491,7 +491,7 @@ class PipelineNotifier extends Notifier<PipelineState> {
             await save(
               RuleMatch(
                 task: value.task,
-                timeStr: value.timeStr ?? TimeParser.findIn(speech),
+                timeStr: value.timeStr,
                 matchedPattern:
                     RegExp(
                           r'\balarm\b|अलार्म|അലാറം',
@@ -500,15 +500,13 @@ class PipelineNotifier extends Notifier<PipelineState> {
                         ? 'alarm'
                         : 'gemma',
               ),
-              value.confidence,
+              tr.confidence,
               uncertain: true,
             );
           }
+          if (!_current(session)) return;
           final current = state;
-          if (_current(session) &&
-              current is PipelineRecording &&
-              !current.busy &&
-              review) {
+          if (current is PipelineRecording && !current.busy && review) {
             state = PipelineRecording(
               unavailable: current.unavailable,
               warning: warning ?? current.warning,

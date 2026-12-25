@@ -82,8 +82,21 @@ class RuleEngine {
 
   /// Whisper may return several unrelated sentences in a single window.
   Iterable<String> sentences(String text) sync* {
+    // Whisper writes 7.30am in all three scripts. Protect that separator
+    // before splitting on full stops, without turning prices into clocks.
     final normalized = text
         .replaceAll('’', "'")
+        .replaceAllMapped(
+          RegExp(
+            r'([0-9०-९൦-൯]{1,2})\.([0-9०-९൦-൯]{2})(?=\s*(?:[ap]\.?\s*m\b|बजे|മണി|baje\b|manikku\b))',
+            caseSensitive: false,
+          ),
+          (m) => '${m[1]}:${m[2]}',
+        )
+        .replaceAllMapped(
+          RegExp(r'\b(at|by) (\d{1,2})\.(\d{2})\b', caseSensitive: false),
+          (m) => '${m[1]} ${m[2]}:${m[3]}',
+        )
         .replaceAllMapped(
           RegExp(r'\b([ap])\.\s*m\.', caseSensitive: false),
           (m) => '${m[1]}m',
@@ -165,6 +178,19 @@ class RuleEngine {
         ),
         timeStr: spoken,
         matchedPattern: 'event',
+      );
+    }
+    // Future plans and suggestions ("we'll go", "let's meet") can be
+    // commitments, but the speaker may still be deciding. Keep them local.
+    if (spoken != null &&
+        RegExp(
+          r'(?:चलेंगे|जाएंगे|जाएँगे|मिलेंगे|करेंगे|करू[ँं]ग[ाी]|लेंगे|भेजेंगे|जाऊ[ँं]ग[ाी]|पहुंचेंगे|പോവാം|പോകാം|വിളിക്കാം|കാണാം|ചെയ്യാം|വാങ്ങാം|എടുക്കാം|കഴിക്കാം|കൊടുക്കാം|വരാം|അയക്കാം|\b(?:chalenge|jayenge|milenge|karenge|pokam|pokaam|povaam|vilikkam|kaanaam|cheyyam))$',
+          caseSensitive: false,
+        ).hasMatch(action)) {
+      return RuleMatch(
+        task: action,
+        timeStr: spoken,
+        matchedPattern: 'proposal',
       );
     }
     if (indian || language == 'hi' || language == 'ml') {

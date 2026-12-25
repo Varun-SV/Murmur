@@ -403,7 +403,7 @@ void main() {
       messenger.setMockMethodCallHandler(models, (call) async {
         if (call.method == 'unload') return null;
         await response.future;
-        return '{"task":"bring the umbrella","time_str":"tomorrow","confidence":0.97}';
+        return 'Yes.\n';
       });
       speech.transcript = const TranscriptResult(
         text: 'Perhaps bring the umbrella tomorrow.',
@@ -426,12 +426,53 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(scheduledBeforeResponse, 1);
       expect(db.rows.last.status.name, 'review');
+      expect(db.rows.last.task, 'Perhaps bring the umbrella');
+      expect(db.rows.last.timeStr, 'tomorrow');
       expect(scheduler.alarms, hasLength(1));
       expect(notifications.shown, isEmpty);
     },
   );
 
+  test(
+    'Gemma can flag a single phrase and cannot invent a task or time',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'model_path': 'whisper.bin',
+        'gemma_model_path': 'local.task',
+        'llm_enabled': true,
+      });
+      final prompts = <String>[];
+      final answers = [
+        'NO',
+        'YES',
+        '{"task":"pay Sam","time_str":"in 1 minute"}',
+      ];
+      messenger.setMockMethodCallHandler(models, (call) async {
+        if (call.method == 'unload') return null;
+        prompts.add((call.arguments as Map)['prompt'] as String);
+        return answers.removeAt(0);
+      });
+      await pipeline.startPipeline();
+      speech.transcript = const TranscriptResult(
+        text:
+            'Private conversation. Bring the umbrella tomorrow at 9 am. The park looks green.',
+        language: 'en',
+        confidence: .92,
+      );
+      await pipeline.processWindow(manual: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(prompts, hasLength(3));
+      expect(db.rows.single.task, 'Bring the umbrella');
+      expect(db.rows.single.status, ReminderStatus.review);
+      expect(db.rows.single.timeStr, 'tomorrow at 9 am');
+      expect(scheduler.alarms, isEmpty);
+      expect(notifications.shown, isEmpty);
+    },
+  );
+
   for (final words in [
+    'നാളെ ഓഫീസിൽ പോവാം',
+    'कल बैंक चलेंगे',
     'Set an alarm for tomorrow',
     'Set an alarm for tomorrow at 7',
     'Remind me to call Sam tomorrow evening',
@@ -451,6 +492,38 @@ void main() {
       expect(notifications.shown, isEmpty);
     });
   }
+
+  test(
+    'schedule clear Hindi and Malayalam tasks and explicit alarms in one session',
+    () async {
+      await pipeline.startPipeline();
+      for (final words in [
+        'मुझे कल सुबह नौ बजे डॉक्टर को फ़ोन करना है।',
+        'നാളെ രാവിലെ ഒമ്പത് മണിക്ക് ഡോക്ടറെ വിളിക്കണം.',
+        'कल सुबह ७.३० बजे अलार्म लगाओ',
+        'നാളെ രാവിലെ 7.30 മണിക്ക് അലാറം വെക്കണം',
+        'Set an alarm for tomorrow at 7.30am.',
+      ]) {
+        audio.chunks.add(Uint8List(6400));
+        speech.transcript = TranscriptResult(
+          text: words,
+          language: 'en',
+          confidence: .85,
+        );
+        await pipeline.processWindow(manual: true);
+      }
+      expect(db.rows, hasLength(5));
+      expect(scheduler.alarms.values.map((t) => (t.hour, t.minute)), [
+        (9, 0),
+        (9, 0),
+        (7, 30),
+        (7, 30),
+        (7, 30),
+      ]);
+      expect(scheduler.ringing, {3, 4, 5});
+      expect(notifications.shown, isEmpty);
+    },
+  );
 
   test('weak timed matches do not schedule or export automatically', () async {
     speech.transcript = const TranscriptResult(
