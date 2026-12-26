@@ -92,15 +92,18 @@ class ListeningPanel extends ConsumerWidget {
     final state = ref.watch(pipelineProvider);
     final settings = ref.watch(settingsProvider);
     final transfer = ref.watch(modelTransferProvider);
-    final setup = settings.valueOrNull?.activeWhisperPath.isEmpty ?? false;
+    final setup = settings.valueOrNull?.activeModelPath.isEmpty ?? false;
+    final indic = settings.valueOrNull?.useIndic ?? false;
+    final primary = indic ? ModelType.indicConformer : ModelType.whisper;
     final language = settings.valueOrNull?.speechLanguage ?? 'auto';
-    final pack = settings.valueOrNull?.languagePack;
+    final pack = indic ? null : settings.valueOrNull?.languagePack;
     final offerPack =
         pack != null &&
         settings.valueOrNull!.path(pack).isEmpty &&
         !state.active;
     final canChooseLanguage =
-        !setup || (settings.valueOrNull?.enabledPacks.isNotEmpty ?? false);
+        !indic &&
+        (!setup || (settings.valueOrNull?.enabledPacks.isNotEmpty ?? false));
     final includeVad = settings.valueOrNull?.vadModelPath.isEmpty ?? false;
     final addSilero =
         offerSilero && !setup && includeVad && state is PipelineIdle;
@@ -131,15 +134,22 @@ class ListeningPanel extends ConsumerWidget {
         'Processing the last phrase on this device.',
       PipelineRecording(:final unavailable) when unavailable.isNotEmpty =>
         'Listening without ${unavailable.join(', ')}. Check Settings.',
+      PipelineRecording() when indic =>
+        'IndicConformer · Speak Malayalam. Check Needs review for suggestions.',
       PipelineRecording() =>
         '${speechLanguages[language]}. Speak now, then pause briefly.',
       PipelineStarting() => 'Loading the speech model on this device.',
       PipelineStopping() => 'Releasing the microphone.',
+      _ when setup && indic =>
+        includeVad
+            ? 'Download IndicConformer and Silero VAD (140 MB) for offline Malayalam. Suggestions need review.'
+            : 'Download IndicConformer (138 MB) for offline Malayalam.',
       _ when setup && includeVad =>
         'Whisper transcribes speech and Silero VAD skips silence. Download both (62 MB) to listen offline.',
       _ when setup => 'Download Whisper (60 MB) for offline transcripts.',
       _
-          when language == 'mixed' &&
+          when !indic &&
+              language == 'mixed' &&
               !(settings.valueOrNull?.enabledPacks.containsAll({
                     ModelType.hinglish,
                     ModelType.manglish,
@@ -151,9 +161,11 @@ class ListeningPanel extends ConsumerWidget {
       _ when offerPack =>
         'Whisper Base is ready. For better results in the original script, download ${pack.label}.',
       _ when addSilero =>
-        '${settings.requireValue.activeWhisper.label} is ready. Add Silero VAD (2.3 MB) to skip silence.',
+        '${settings.requireValue.activeModel.label} is ready. Add Silero VAD (2.3 MB) to skip silence.',
+      _ when indic =>
+        'IndicConformer · Malayalam. Suggestions go to Needs review.',
       _ =>
-        '${settings.valueOrNull?.activeWhisper.label ?? 'Whisper'} · Audio stays on this phone.',
+        '${settings.valueOrNull?.activeModel.label ?? 'Whisper'} · Audio stays on this phone.',
     };
     const mint = Color(0xffb4f2cf);
     return Container(
@@ -239,7 +251,7 @@ class ListeningPanel extends ConsumerWidget {
                                   installModel(
                                     context,
                                     ref,
-                                    ModelType.whisper,
+                                    primary,
                                     download: true,
                                     includeVad: includeVad,
                                   );
@@ -260,7 +272,7 @@ class ListeningPanel extends ConsumerWidget {
                             : setup
                             ? (includeVad
                                 ? 'Download models'
-                                : 'Download Whisper')
+                                : 'Download ${primary.label}')
                             : 'Start listening',
                       ),
                     ),
@@ -292,13 +304,9 @@ class ListeningPanel extends ConsumerWidget {
                         onPressed:
                             disabled
                                 ? null
-                                : () => installModel(
-                                  context,
-                                  ref,
-                                  ModelType.whisper,
-                                ),
+                                : () => installModel(context, ref, primary),
                         icon: const Icon(Icons.folder_open_rounded, size: 19),
-                        label: const Text('Import Whisper'),
+                        label: Text('Import ${primary.label}'),
                       ),
                     if (offerPack)
                       TextButton.icon(

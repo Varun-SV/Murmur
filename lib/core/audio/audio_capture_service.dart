@@ -23,9 +23,9 @@ class AudioCaptureService {
   }
 
   /// Ask the native layer to start AudioRecord and the foreground service.
-  Future<Result<void>> start() async {
+  Future<Result<void>> start({String model = 'Whisper'}) async {
     try {
-      final result = await _methodChannel.invokeMethod<String>('start');
+      final result = await _methodChannel.invokeMethod<String>('start', model);
       if (result == 'ok' || result == null) {
         _log.info('Audio capture started');
         return const Ok(null);
@@ -34,6 +34,19 @@ class AudioCaptureService {
     } on PlatformException catch (e, st) {
       _log.severe('start() PlatformException', e, st);
       return Err(e.message ?? 'Microphone access failed.', cause: e);
+    }
+  }
+
+  Future<Result<Map<String, dynamic>?>> battery() async {
+    try {
+      return Ok(
+        await _methodChannel.invokeMapMethod<String, dynamic>('battery'),
+      );
+    } catch (error) {
+      return Err(
+        'Battery monitoring is unavailable on this device.',
+        cause: error,
+      );
     }
   }
 

@@ -12,6 +12,8 @@ import 'package:logging/logging.dart';
 import 'package:murmur/core/audio/vad_detector.dart';
 import 'package:murmur/core/result.dart';
 import 'package:murmur/core/stt/speaker_encoder.dart';
+import 'package:murmur/core/stt/indic_recognizer.dart';
+import 'package:murmur/core/stt/speech_languages.dart';
 import 'package:murmur/core/stt/whisper_ffi.dart';
 
 final _log = Logger('WhisperService');
@@ -42,6 +44,7 @@ Future<Result<TranscriptResult?>> _recognize(
   double threshold,
   VadDetector vad,
   SpeakerEncoder speaker,
+  IndicRecognizer? indic,
 ) async {
   if (pcm.isEmpty) return const Ok(null);
   final samples = Float32List(pcm.length);
@@ -60,6 +63,56 @@ Future<Result<TranscriptResult?>> _recognize(
     }
   }
 
+  final String transcript;
+  final String language;
+  final double score;
+  if (indic != null) {
+    final result = await indic.transcribe(samples);
+    switch (result) {
+      case Err(:final message):
+        return Err(message);
+      case Ok(:final value):
+        transcript = value;
+    }
+    if (transcript.isEmpty) return const Ok(null);
+    language = 'ml-en';
+    // This CTC head has no calibrated utterance confidence. Never
+    // auto-schedule, correct or cancel on the basis of its guesses.
+    score = 0;
+  } else {
+    final result = _whisper(context, samples);
+    switch (result) {
+      case Err(:final message):
+        return Err(message);
+      case Ok(:final value):
+        (transcript, language, score) = value;
+    }
+  }
+  Float32List? embedding;
+  if (speaker.isLoaded) {
+    final result = await speaker.embed(samples);
+    if (result case Ok(:final value)) {
+      embedding = value;
+    } else {
+      unavailable.add('Speaker encoder');
+      await speaker.dispose();
+    }
+  }
+  return Ok(
+    TranscriptResult(
+      text: transcript,
+      language: language,
+      confidence: score,
+      speakerEmbedding: embedding,
+      unavailable: unavailable,
+    ),
+  );
+}
+
+Result<(String, String, double)> _whisper(
+  Pointer<WhisperContext> context,
+  Float32List samples,
+) {
   final text = calloc<Uint8>(4096).cast<Utf8>();
   final lang = calloc<Uint8>(16).cast<Utf8>();
   final confidence = calloc<Float>();
@@ -84,25 +137,7 @@ Future<Result<TranscriptResult?>> _recognize(
       );
     }
 
-    Float32List? embedding;
-    if (speaker.isLoaded) {
-      final result = await speaker.embed(samples);
-      if (result case Ok(:final value)) {
-        embedding = value;
-      } else {
-        unavailable.add('Speaker encoder');
-        await speaker.dispose();
-      }
-    }
-    return Ok(
-      TranscriptResult(
-        text: transcript,
-        language: lang.toDartString(),
-        confidence: confidence.value,
-        speakerEmbedding: embedding,
-        unavailable: unavailable,
-      ),
-    );
+    return Ok((transcript, lang.toDartString(), confidence.value));
   } finally {
     calloc.free(text);
     calloc.free(lang);
@@ -116,51 +151,72 @@ enum _Operation { vad, speaker, transcribe }
 typedef _Request = (_Operation, Object, double, SendPort);
 
 Future<void> _worker(
-  (String, String, bool, Map<String, String>, SendPort, RootIsolateToken?) args,
+  (
+    String,
+    String,
+    bool,
+    SpeechEngine,
+    Map<String, String>,
+    SendPort,
+    RootIsolateToken?,
+  )
+  args,
 ) async {
-  final (path, language, languagePack, packs, ready, token) = args;
+  final (path, language, languagePack, engine, packs, ready, token) = args;
   final inbox = ReceivePort();
   final vad = VadDetector();
   final speaker = SpeakerEncoder();
   Pointer<WhisperContext> ctx = nullptr;
+  final indic =
+      engine == SpeechEngine.indicConformer ? IndicRecognizer() : null;
   try {
-    final ffi = WhisperFfi.instance;
-    final model = path.toNativeUtf8();
-    try {
-      ctx = ffi.init(model);
-    } finally {
-      malloc.free(model);
+    if (token != null) {
+      BackgroundIsolateBinaryMessenger.ensureInitialized(token);
     }
-    if (ctx == nullptr) {
-      ready.send('Cannot load Whisper. Import a valid GGML model in Settings.');
-      return;
-    }
-    final code = language.toNativeUtf8();
-    try {
-      final rc = ffi.setLanguage(ctx, code, languagePack ? 1 : 0);
-      if (rc != 0) {
+    if (indic != null) {
+      final result = await indic.load(path);
+      if (result case Err(:final message)) {
+        ready.send(message);
+        return;
+      }
+    } else {
+      final ffi = WhisperFfi.instance;
+      final model = path.toNativeUtf8();
+      try {
+        ctx = ffi.init(model);
+      } finally {
+        malloc.free(model);
+      }
+      if (ctx == nullptr) {
         ready.send(
-          rc == -2
-              ? 'This model only supports English. Download multilingual Whisper in Settings.'
-              : 'Unsupported speech language. Choose Auto-detect in Settings.',
+          'Cannot load Whisper. Import a valid GGML model in Settings.',
         );
         return;
       }
-    } finally {
-      malloc.free(code);
-    }
-    for (final pack in packs.entries) {
-      final name = pack.key.toNativeUtf8();
-      final file = pack.value.toNativeUtf8();
+      final code = language.toNativeUtf8();
       try {
-        ffi.setPack(ctx, name, file);
+        final rc = ffi.setLanguage(ctx, code, languagePack ? 1 : 0);
+        if (rc != 0) {
+          ready.send(
+            rc == -2
+                ? 'This model only supports English. Download multilingual Whisper in Settings.'
+                : 'Unsupported speech language. Choose Auto-detect in Settings.',
+          );
+          return;
+        }
       } finally {
-        malloc.free(name);
-        malloc.free(file);
+        malloc.free(code);
       }
-    }
-    if (token != null) {
-      BackgroundIsolateBinaryMessenger.ensureInitialized(token);
+      for (final pack in packs.entries) {
+        final name = pack.key.toNativeUtf8();
+        final file = pack.value.toNativeUtf8();
+        try {
+          ffi.setPack(ctx, name, file);
+        } finally {
+          malloc.free(name);
+          malloc.free(file);
+        }
+      }
     }
     ready.send(inbox.sendPort);
 
@@ -179,6 +235,7 @@ Future<void> _worker(
             threshold,
             vad,
             speaker,
+            indic,
           ),
         };
         switch (result) {
@@ -192,12 +249,16 @@ Future<void> _worker(
       }
     }
   } catch (error) {
-    ready.send('Cannot initialize the Whisper library (${error.runtimeType}).');
+    ready.send('Cannot initialize the speech model (${error.runtimeType}).');
   } finally {
     inbox.close();
     if (ctx != nullptr) WhisperFfi.instance.free(ctx);
     try {
-      await Future.wait([vad.dispose(), speaker.dispose()]);
+      await Future.wait([
+        vad.dispose(),
+        speaker.dispose(),
+        if (indic != null) indic.dispose(),
+      ]);
     } finally {
       // BackgroundIsolateBinaryMessenger keeps a receive port open even
       // after the inbox closes. Exit only after native resources are freed.
@@ -232,6 +293,7 @@ class WhisperService {
     String modelPath, {
     String language = 'auto',
     bool languagePack = false,
+    SpeechEngine engine = SpeechEngine.whisper,
   }) async {
     if (_workerPort != null) return const Ok(null);
     final ready = ReceivePort();
@@ -243,6 +305,7 @@ class WhisperService {
           modelPath,
           language,
           languagePack,
+          engine,
           automaticModels,
           ready.sendPort,
           RootIsolateToken.instance,
@@ -263,7 +326,9 @@ class WhisperService {
       );
       if (response is! SendPort) {
         if (response == null) isolate.kill(priority: Isolate.immediate);
-        return Err(response as String? ?? 'Whisper initialization timed out.');
+        return Err(
+          response as String? ?? 'Speech model initialization timed out.',
+        );
       }
       _workerPort = response;
       return const Ok(null);
@@ -281,7 +346,9 @@ class WhisperService {
     double threshold = 0,
   ]) async {
     final port = _workerPort;
-    if (port == null) return const Err('Whisper is not initialized.');
+    if (port == null) {
+      return const Err('Speech recognition is not initialized.');
+    }
     final response = ReceivePort();
     _pending.add(response);
     try {

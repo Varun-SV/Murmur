@@ -17,6 +17,7 @@ class ModelChannel(private val activity: MainActivity, messenger: BinaryMessenge
         const val PICK_MODEL = 82
         private val files = mapOf(
             "whisper" to "whisper.bin",
+            "indicConformer" to "indicconformer-ml-int8.onnx",
             "hinglish" to "whisper-hi-en.bin",
             "manglish" to "whisper-ml-en.bin",
             "whisperHindi" to "whisper-hi.bin",
@@ -152,6 +153,14 @@ class ModelChannel(private val activity: MainActivity, messenger: BinaryMessenge
                 if (name == files["gemma"]) unload()
                 check(directory.isDirectory || directory.mkdirs())
                 val source = checkNotNull(context.contentResolver.openInputStream(uri))
+                // The Malayalam vocabulary is fixed. Check imports against
+                // the same pinned checkpoint as an in-app download.
+                if (name == files["indicConformer"]) {
+                    val installer = ModelDownload(ModelDownload.catalog.getValue("indicConformer"))
+                    source.buffered().use { check(installer.install(it, file) {}) }
+                    result.success(file.absolutePath)
+                    return@execute
+                }
                 source.buffered().use { input ->
                     if (name in setOf(files["whisper"], files["whisperHindi"], files["whisperMalayalam"],
                             files["hinglish"], files["manglish"])) {

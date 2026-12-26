@@ -121,9 +121,11 @@ class PipelineNotifier extends Notifier<PipelineState> {
       final settings = await ref.read(settingsProvider.future);
       if (!_current(session)) return;
       final models = ref.read(modelManagerProvider);
-      if (!await models.available(settings.activeWhisperPath)) {
+      if (!await models.available(settings.activeModelPath)) {
         return _stop(
-          settings.activeWhisper.language == null
+          settings.useIndic
+              ? 'Download or import IndicConformer in Settings before listening.'
+              : settings.activeWhisper.language == null
               ? 'Download or import Whisper in Settings before listening.'
               : 'Redownload ${settings.activeWhisper.label} in Settings or switch it off to use Base.',
         );
@@ -134,8 +136,9 @@ class PipelineNotifier extends Notifier<PipelineState> {
       }
       if (!_current(session)) return;
       final packs = <String, String>{};
-      if (settings.speechLanguage == 'auto' ||
-          settings.speechLanguage == 'mixed') {
+      if (!settings.useIndic &&
+          (settings.speechLanguage == 'auto' ||
+              settings.speechLanguage == 'mixed')) {
         for (final pack in settings.enabledPacks) {
           final code = pack.language;
           if (settings.speechLanguage != 'mixed' &&
@@ -150,9 +153,10 @@ class PipelineNotifier extends Notifier<PipelineState> {
       }
       _speech.automaticModels = packs;
       final init = await _speech.initialize(
-        settings.activeWhisperPath,
-        language: settings.speechLanguage,
-        languagePack: settings.activeWhisper.language != null,
+        settings.activeModelPath,
+        engine: settings.engine,
+        language: settings.useIndic ? 'ml-en' : settings.speechLanguage,
+        languagePack: settings.activeModel.language != null,
       );
       if (!_current(session)) {
         await _speech.dispose();
@@ -199,7 +203,12 @@ class PipelineNotifier extends Notifier<PipelineState> {
           if (_current(session)) unawaited(stopPipeline());
         },
       );
-      final started = await _audio.start();
+      final started = await _audio.start(
+        model:
+            settings.useIndic
+                ? settings.activeModel.label
+                : '${settings.activeModel.label} · ${settings.speechLanguage}',
+      );
       if (!_current(session)) return;
       if (started case Err(:final message)) return _stop(message);
       state = PipelineRecording(unavailable: _unavailable.toList());
@@ -427,9 +436,15 @@ class PipelineNotifier extends Notifier<PipelineState> {
       bool uncertain = false,
     }) async {
       final time = match.timeStr;
-      final when = time == null ? null : TimeParser.parse(time, now: timestamp);
+      final incomplete = TimeParser.incompleteClock(time, match.task);
+      final when =
+          time == null || incomplete
+              ? null
+              : TimeParser.parse(time, now: timestamp);
       final alarm = match.matchedPattern == 'alarm';
       final needsReview =
+          incomplete ||
+          options?.useIndic == true ||
           uncertain ||
           match.matchedPattern == 'proposal' ||
           (match.matchedPattern == 'promise' &&

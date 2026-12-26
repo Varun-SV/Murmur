@@ -6,6 +6,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class AudioCaptureChannel(private val activity: MainActivity) : EventChannel.StreamHandler {
+    private var model = "Whisper"
     companion object {
         private const val METHOD_CHANNEL = "com.murmur.audio/capture"
         private const val EVENT_CHANNEL = "com.murmur.audio/pcm_stream"
@@ -39,7 +40,11 @@ class AudioCaptureChannel(private val activity: MainActivity) : EventChannel.Str
         val messenger = engine.dartExecutor.binaryMessenger
         MethodChannel(messenger, METHOD_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
-                "start" -> activity.startListening(result)
+                "start" -> {
+                    model = call.arguments as? String ?: "Whisper"
+                    activity.startListening(result)
+                }
+                "battery" -> result.success(ListeningBattery.summary(activity))
                 "stop" -> {
                     MurmurForegroundService.stop(activity)
                     result.success("ok")
@@ -64,7 +69,7 @@ class AudioCaptureChannel(private val activity: MainActivity) : EventChannel.Str
         }
         starting = result
         try {
-            MurmurForegroundService.start(activity)
+            MurmurForegroundService.start(activity, model)
         } catch (error: RuntimeException) {
             failed("Open Murmur and allow microphone access to start listening.")
         }

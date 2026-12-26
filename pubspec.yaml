@@ -1,7 +1,7 @@
 name: murmur
-description: "Ambient on-device reminder engine. Listens, transcribes with Whisper, surfaces reminders — no audio ever leaves the device."
+description: "Offline reminders with Whisper or Malayalam IndicConformer. Audio stays on the device."
 publish_to: "none"
-version: 0.6.0+8
+version: 0.7.0+9
 
 environment:
   sdk: ">=3.7.0 <4.0.0"
@@ -31,3 +31,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/patterns/reminder_patterns.json
+    - MODEL-LICENSES.txt

@@ -123,6 +123,16 @@ class TimeParser {
     return null;
   }
 
+  static final _malayalamFragment = RegExp(
+    r'മണി(?:ക്കു|ക്ക്|യ്ക്ക്)|മണക്ക്|മനിക്ക്|(?:പി?|എ)\s*എം|(?:^|\s)എം(?:\s|$)|(?:പി|എ)\s*അം|വൈകീട്ട്|വൈകിട്ട്|വൈകുന്നേരം|ഉച്ചയ്ക്ക്|രാത്രി|രാവിലെ',
+  );
+
+  // If a clock was garbled, a matching date alone must not supply 9 AM.
+  static bool incompleteClock(String? time, String task) =>
+      time != null &&
+      SpokenTime.normalize(time) == 'tomorrow' &&
+      _malayalamFragment.hasMatch(task);
+
   /// Parsing a date can supply display defaults. A spoken alarm needs an
   /// explicit hour, and an ambiguous or conflicting time needs confirmation.
   static bool needsReview(
@@ -132,6 +142,12 @@ class TimeParser {
   }) {
     final remainder =
         time == null ? sentence : sentence.replaceFirst(time, ' ');
+    // Do not turn "if I have time", a broken AM/PM or a second clock
+    // into an automatic alarm using the bare date's default time.
+    if (remainder.contains('െങ്കിൽ') ||
+        _malayalamFragment.hasMatch(remainder)) {
+      return true;
+    }
     // An unparsed clock clue can be a misheard time. Do not immediately
     // notify or silently choose the first of two alternative deadlines.
     if (RegExp(

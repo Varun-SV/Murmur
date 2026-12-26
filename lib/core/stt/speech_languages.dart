@@ -1,3 +1,5 @@
+enum SpeechEngine { whisper, indicConformer }
+
 // Whisper Base and Small share 99 language tokens. Preserve the codes used
 // by the pinned whisper.cpp vocabulary, including "jw" and "haw".
 const speechLanguages = <String, String>{

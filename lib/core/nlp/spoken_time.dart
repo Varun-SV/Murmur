@@ -136,16 +136,73 @@ class SpokenTime {
         return (n - (n >= 0xd66 ? 0xd66 : 0x966)).toString();
       });
 
+  // The Malayalam recognizer writes English sounds in Malayalam script.
+  // Interpret loanwords and inflected hours only next to an explicit clock
+  // marker. In particular, "ഫോർ" in a task need not mean four.
+  static const _clockHours = {
+    'വൺ': '1',
+    'ടൂ': '2',
+    'ത്രീ': '3',
+    'ഫോർ': '4',
+    'ഫൈവ്': '5',
+    'സിക്സ്': '6',
+    'സെവൻ': '7',
+    'എയ്റ്റ്': '8',
+    'എയിറ്റ്': '8',
+    'എയട്ട്': '8',
+    'നയൻ': '9',
+    'നൈൻ': '9',
+    'ടെൻ': '10',
+    'ഇലവൻ': '11',
+    'ട്വൽവ്': '12',
+    'മൂന്നു': '3',
+    'നാലു': '4',
+    'അഞ്ച': '5',
+    'അഞ്ചു': '5',
+    'ആറ': '6',
+    'ആറു': '6',
+    'ഏഴു': '7',
+    'എട്ടു': '8',
+    'ഒമ്പതു': '9',
+    'പത്തു': '10',
+  };
+  static final _malayalamClock = RegExp(
+    r'(^|\s)([ഀ-ൿ]+|[a-z]+|\d{1,2}(?::\d\d)?)\s*(മണിക്ക്|മണിക്കു|മണക്ക്|മണിയ്ക്ക്|(?:എ|പി)\s*എം|[ap]m)(?=\s|$)',
+  );
+
+  static String _clockWords(String text) {
+    if (!text.contains(RegExp('[ഀ-ൿ]'))) return text;
+    // CTC can join a date and hour ("നാളെത്രീ പി എം"). Only the
+    // candidate time is expanded, leaving the original transcript intact.
+    text = text.replaceAllMapped(
+      RegExp(r'(^|\s)(നാളെ|ഇന്ന്)(?=[ഀ-ൿ0-9])'),
+      (m) => '${m[0]} ',
+    );
+    return text.replaceAllMapped(_malayalamClock, (m) {
+      final word = m[2]!;
+      final n = _clockHours[word] ?? word;
+      final suffix = m[3]!.replaceAll(' ', '');
+      final clock = switch (suffix) {
+        'പിഎം' || 'pm' => 'pm',
+        'എഎം' || 'am' => 'am',
+        _ => 'മണിക്ക്',
+      };
+      return '${m[1]}$n $clock';
+    });
+  }
+
   static String normalize(String text) {
-    final s = digits(text.toLowerCase().trim())
-        .replaceAll(RegExp(r"\s+o['’]?clock\b"), '')
-        .replaceAllMapped(
-          RegExp(r'\bthis (morning|evening|afternoon|night)\b'),
-          (m) => 'today ${m[1]!}',
-        )
-        .replaceAll(RegExp(r'[.,]'), '')
-        .replaceAllMapped(RegExp(r'(\d)(?=बजे|മണിക്ക്)'), (m) => '${m[1]} ')
-        .replaceAll(RegExp(r'\s+'), ' ');
+    final s = _clockWords(
+      digits(text.toLowerCase().trim())
+          .replaceAll(RegExp(r"\s+o['’]?clock\b"), '')
+          .replaceAllMapped(
+            RegExp(r'\bthis (morning|evening|afternoon|night)\b'),
+            (m) => 'today ${m[1]!}',
+          )
+          .replaceAll(RegExp(r'[.,]'), '')
+          .replaceAllMapped(RegExp(r'(\d)(?=बजे|മണിക്ക്)'), (m) => '${m[1]} ')
+          .replaceAll(RegExp(r'\s+'), ' '),
+    );
     final mapped = s
         .split(' ')
         .map((w) => _words[w] ?? w)

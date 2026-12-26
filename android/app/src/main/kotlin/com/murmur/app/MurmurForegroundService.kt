@@ -29,8 +29,9 @@ class MurmurForegroundService : Service() {
         var isRunning = false
             private set
 
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, MurmurForegroundService::class.java))
+        fun start(context: Context, model: String) {
+            context.startForegroundService(Intent(context, MurmurForegroundService::class.java)
+                .putExtra("model", model))
         }
 
         fun stop(context: Context) {
@@ -59,7 +60,10 @@ class MurmurForegroundService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
-            if (!capturing) startCapture()
+            if (!capturing) {
+                startCapture()
+                ListeningBattery.start(this, intent?.getStringExtra("model") ?: "Whisper")
+            }
             AudioCaptureChannel.started()
         } catch (error: RuntimeException) {
             Log.e("Murmur", "Microphone startup failed", error)
@@ -115,6 +119,7 @@ class MurmurForegroundService : Service() {
         isRunning = false
         val record = recorder ?: return
         recorder = null
+        ListeningBattery.stop(this)
         try {
             if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop()
             worker?.join(1000)

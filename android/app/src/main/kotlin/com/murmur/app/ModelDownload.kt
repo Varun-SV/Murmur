@@ -17,6 +17,11 @@ internal class ModelDownload(private val asset: Asset) {
         private const val INDIC = "https://huggingface.co/alexthe4566/indic-whisper-ggml/resolve/" +
             "79fb5eabc61418cb4d33d8fd826750b1285fdccd/"
         val catalog = mapOf(
+            "indicConformer" to Asset(
+                "https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ml-int8/resolve/" +
+                    "394e2c20b57eb0db12839ecff00f904a55ea9f47/model.int8.onnx?download=true",
+                137563723, "357382eb9ad4ef45c9269042af953e627ec9ca66a396cad1a2f4ed8562c012a1"
+            ),
             "whisper" to Asset(
                 "https://huggingface.co/ggerganov/whisper.cpp/resolve/" +
                     "5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin?download=true",

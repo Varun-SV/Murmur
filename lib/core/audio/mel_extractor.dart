@@ -51,7 +51,7 @@ class MelExtractor {
       }
 
       // In-place radix-2 FFT.
-      _fft(frame, real, imag);
+      fft(frame, real, imag);
 
       // Power spectrum (one-sided, DC through Nyquist).
       const halfSize = _fftSize ~/ 2 + 1;
@@ -85,16 +85,21 @@ class MelExtractor {
 
   // ── Radix-2 Cooley-Tukey FFT (real input, bit-reversal permutation) ─────────
 
-  static void _fft(
+  static final _order = List.generate(
+    _fftSize,
+    (i) => _bitReverse(i, _fftSize),
+  );
+
+  static void fft(
     Float64List signal,
     Float64List outReal,
     Float64List outImag,
   ) {
-    final n = signal.length; // must be a power of 2
+    const n = _fftSize;
 
     // Bit-reversal permutation.
     for (var i = 0; i < n; i++) {
-      outReal[i] = signal[_bitReverse(i, n)];
+      outReal[i] = signal[_order[i]];
       outImag[i] = 0.0;
     }
 

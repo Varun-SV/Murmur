@@ -122,7 +122,10 @@ class TranscriptScreen extends ConsumerWidget {
                         if (entry.speakerId != 'unknown')
                           entry.speakerId.replaceFirst('spk_', 'Speaker '),
                         entry.language.toUpperCase(),
-                        '${(entry.confidence * 100).round()}% confidence',
+                        if (entry.confidence > 0)
+                          '${(entry.confidence * 100).round()}% confidence'
+                        else
+                          'Review only',
                       ].join(' · '),
                     ),
                   );

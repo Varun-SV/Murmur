@@ -1,4 +1,13 @@
-The following notices apply to the separate Murmur model downloads.
+The following notices apply to Murmur's model downloads and bundled vocabulary.
+
+IndicConformer Malayalam INT8 (indicconformer-ml-int8.onnx) and Malayalam
+vocabulary (tokens.txt, represented in lib/core/stt/indic_decoder.dart).
+IndicConformer by AI4Bharat, MIT License. ONNX CTC conversion and
+single-language vocabulary published by csndhanasekar under MIT.
+https://huggingface.co/ai4bharat/indicconformer_stt_ml_hybrid_ctc_rnnt_large
+https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ml-int8/tree/394e2c20b57eb0db12839ecff00f904a55ea9f47
+The MIT permission and warranty terms reproduced below apply to this model
+and its vocabulary as well.
 
 Whisper Base multilingual (ggml-base.bin), converted for whisper.cpp
 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin

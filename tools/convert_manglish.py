@@ -1,9 +1,10 @@
-"""Convert the pinned Manglish safetensors without executing model repository code.
+"""Convert a pinned Malayalam Whisper Small checkpoint without remote code.
 
 Usage: python tools/convert_manglish.py build/manglish060 build/manglish-f16.bin
 Then run whisper.cpp's quantize on the output with q5_1. Requires numpy and
 safetensors. The pinned whisper.cpp submodule supplies Whisper's mel filters
 and its tensor name mapping (MIT). See MODEL-LICENSES.txt for sources.
+The optional R-MFT benchmark checkpoint is BF16 and requires PyTorch.
 """
 import ast
 import hashlib
@@ -12,17 +13,17 @@ from pathlib import Path
 import struct
 import sys
 
-import numpy as np
 from safetensors import safe_open
 
 
 def main(folder, output):
     source = folder / "model.safetensors"
     with source.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != (
-            "4bb0d5be7534f72d09866f798f9bfd4d51085954b41be70badde98458e966de8"
-        ):
-            raise ValueError("Unexpected source checkpoint")
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    # adalat-ai/whisper-small-ml-rmft, revision c397b8070ffc8ec3ceec17b7b2e4cfcc84f4b462.
+    bf16 = digest == "265adda0896e3410452e16363c13c846d387967d2b7d02a6a8faac490e6a390c"
+    if not bf16 and digest != "4bb0d5be7534f72d09866f798f9bfd4d51085954b41be70badde98458e966de8":
+        raise ValueError("Unexpected source checkpoint")
     models = Path(__file__).resolve().parents[1] / "native/whisper_cpp/models"
     template = (models / "for-tests-ggml-small.bin").read_bytes()
     if struct.unpack_from("<14i", template) != (
@@ -42,7 +43,7 @@ def main(folder, output):
     tokens = [word for word, idx in sorted(vocab.items(), key=lambda p: p[1]) if idx < 50257]
     if len(tokens) != 50257:
         raise ValueError("Unexpected vocabulary")
-    with safe_open(source, framework="np") as tensors, output.open("wb") as out:
+    with safe_open(source, framework="pt" if bf16 else "np") as tensors, output.open("wb") as out:
         out.write(template[:56 + 80 * 201 * 4])
         out.write(struct.pack("<i", len(tokens)))
         for word in tokens:
@@ -58,6 +59,8 @@ def main(folder, output):
                 name = ".".join(parts)
                 name = mapping.get(name, name)
             data = tensors.get_tensor(key)
+            if bf16:
+                data = data.float().numpy()
             half = data.ndim >= 2 and not name.endswith("positional_embedding")
             if name in ("encoder.conv1.bias", "encoder.conv2.bias"):
                 data = data.reshape(-1, 1)

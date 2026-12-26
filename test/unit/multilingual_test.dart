@@ -11,6 +11,53 @@ void main() {
       );
   final now = DateTime(2026, 5, 20, 14);
   final tomorrow = DateTime(2026, 5, 21, 9);
+  for (final (clock, hour) in [
+    ('ത്രീ പി എം', 15),
+    ('സിക്സ് പി എം', 18),
+    ('ത്രീപി എം', 15),
+    ('രാവിലെ ആറുമണിക്ക്', 6),
+    ('വൈകീട്ട് അഞ്ചുമണിക്കു', 17),
+    ('ഉച്ചയ്ക്ക് മൂന്നു മണക്ക്', 15),
+    ('രാത്രി എട്ടു മണിയ്ക്ക്', 20),
+    ('ഏഴ് എ എം', 7),
+    ('ടെൻഎ എം', 10),
+    ('എയ്റ്റ് പി എം', 20),
+    ('നൈൻ എഎം', 9),
+    ('൬ പി എം', 18),
+    ('സിക്സ് pm', 18),
+    ('three പി എം', 15),
+  ]) {
+    test('Malayalam clock $clock preserves raw phrase and task', () {
+      final sentence = 'ഞാൻ നാളെ $clock ഫോട്ടോ അയക്കാം';
+      final item = engine.matches(sentence, 'ml-en').single;
+      expect(item.task, contains('ഫോട്ടോ അയക്കാം'));
+      expect(item.timeStr, 'നാളെ $clock');
+      expect(
+        TimeParser.parse(item.timeStr!, now: now),
+        DateTime(2026, 5, 21, hour),
+      );
+    });
+  }
+  test('leave incomplete, conflicting and conditional times for review', () {
+    for (final sentence in [
+      'നാളെ ഫോട്ടോ അയക്കാം പി എം',
+      'നാളെ ത്രീ പി എം അല്ലെങ്കിൽ സിക്സ് പി എം ഫോട്ടോ അയക്കാം',
+      'സമയം ഉണ്ടെങ്കിൽ നാളെ ത്രീ പി എം ഫോട്ടോ അയക്കാം',
+      'നാളെ ആറുമണിക്ക് അലാറം വെക്കണം',
+    ]) {
+      expect(
+        TimeParser.needsReview(
+          sentence,
+          TimeParser.findIn(sentence),
+          alarm: true,
+        ),
+        isTrue,
+        reason: sentence,
+      );
+    }
+    expect(TimeParser.findIn('ഫോർ ഫോട്ടോ അയക്കാം'), isNull);
+    expect(TimeParser.parse('13 പി എം', now: now), isNull);
+  });
   for (final (phrase, expected) in [
     ('मुझे कल सुबह नौ बजे डॉक्टर को फ़ोन करना है।', tomorrow),
     ('നാളെ രാവിലെ ഒമ്പത് മണിക്ക് ഡോക്ടറെ വിളിക്കണം.', tomorrow),

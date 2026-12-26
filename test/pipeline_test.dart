@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -11,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:murmur/app.dart';
 import 'package:murmur/core/audio/audio_capture_service.dart';
 import 'package:murmur/core/result.dart';
+import 'package:murmur/core/stt/speech_languages.dart';
 import 'package:murmur/core/stt/whisper_service.dart';
 import 'package:murmur/data/database/reminder_dao.dart';
 import 'package:murmur/data/models/reminder.dart';
@@ -37,7 +40,7 @@ class _Audio extends AudioCaptureService {
   Stream<Uint8List> get pcmStream => chunks.stream;
 
   @override
-  Future<Result<void>> start() async {
+  Future<Result<void>> start({String model = 'Whisper'}) async {
     expect(
       chunks.hasListener,
       isTrue,
@@ -63,6 +66,7 @@ class _Models extends ModelManager {
     'whisper.bin',
     'whisper-hi.bin',
     'whisper-ml.bin',
+    'indic.onnx',
     'local.task',
   }.contains(path);
 
@@ -92,7 +96,9 @@ class _Speech extends WhisperService {
     String modelPath, {
     String language = 'auto',
     bool languagePack = false,
+    SpeechEngine engine = SpeechEngine.whisper,
   }) async {
+    initializedEngine = engine;
     isPack = languagePack;
     initializedLanguage = language;
     initializedModel = modelPath;
@@ -100,6 +106,7 @@ class _Speech extends WhisperService {
   }
 
   String? initializedLanguage;
+  SpeechEngine? initializedEngine;
   String? initializedModel;
   bool isPack = false;
   @override
@@ -256,6 +263,98 @@ void main() {
             speaker == null ? null : (Float32List(192)..[speaker] = 1),
       );
       await pipeline.processWindow(manual: true);
+    }
+
+    test(
+      'IndicConformer works alone and cannot auto-schedule even a confident result',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'speech_engine': 'indicConformer',
+          'indic_conformer_path': 'indic.onnx',
+          'speech_language': 'mixed',
+          'manglish_enabled': true,
+          'manglish_path': 'whisper-ml.bin',
+        });
+        await pipeline.startPipeline();
+        expect(speech.initializedEngine, SpeechEngine.indicConformer);
+        expect(speech.initializedModel, 'indic.onnx');
+        expect(speech.automaticModels, isEmpty);
+        const phrase = 'നാളെ സിക്സ് പി എം ഡോക്ടറെ വിളിക്കണം';
+        await say(phrase, language: 'ml-en', confidence: .98);
+        expect(db.rows.single.scheduledAt?.hour, 18);
+        expect(db.rows.single.status, ReminderStatus.review);
+        expect(container.read(transcriptProvider).single.text, phrase);
+        expect(scheduler.alarms, isEmpty);
+        await pipeline.stopPipeline();
+      },
+    );
+
+    test(
+      'joined Malayalam date and English clock recover without guessing a lost AM or PM',
+      () async {
+        await pipeline.startPipeline();
+        const photo = 'ഞാൻ നാളെത്രീ പി എം ഫോട്ടോ അയക്കാം';
+        await say(photo, language: 'ml-en');
+        expect(db.rows.single.scheduledAt?.hour, 15);
+        expect(db.rows.single.task, contains('ഫോട്ടോ അയക്കാം'));
+        expect(container.read(transcriptProvider).single.text, photo);
+        await say(
+          'ഞാൻ നാളെ സിക്സ് എം ടിക്കറ്റ് ബുക്ക് ചെയ്യാം',
+          language: 'ml-en',
+        );
+        expect(db.rows, hasLength(2));
+        expect(db.rows.last.status, ReminderStatus.review);
+        expect(db.rows.last.scheduledAt, isNull);
+        expect(scheduler.alarms.keys, [db.rows.first.id]);
+        expect(scheduler.alarms.values.single.hour, 15);
+      },
+    );
+
+    // Offline benchmark only. Replay each synthetic transcript in a fresh
+    // session using the same fakes as the regression tests. No device writes.
+    if (const bool.fromEnvironment('MURMUR_MODEL_STUDY')) {
+      test(
+        'replay synthetic model study',
+        () async {
+          final input = File('build/mlstudy/replay.jsonl');
+          final results = <String>[];
+          for (final line in await input.readAsLines()) {
+            final row = jsonDecode(line) as Map<String, dynamic>;
+            final start = db.rows.length;
+            final now = DateTime.now();
+            final tomorrow = DateTime(now.year, now.month, now.day + 1);
+            await pipeline.startPipeline();
+            expect(container.read(pipelineProvider), isA<PipelineRecording>());
+            await say(
+              row['text'] as String,
+              language: row['language'] as String,
+              // An uncalibrated CTC result must stay review-only.
+              confidence: (row['confidence'] as num?)?.toDouble() ?? .4,
+            );
+            await pipeline.stopPipeline();
+            results.add(
+              jsonEncode({
+                'key': row['key'],
+                'items': [
+                  for (final item in db.rows.skip(start))
+                    {
+                      'task': item.task,
+                      'phrase': item.timeStr,
+                      'at': item.scheduledAt?.difference(tomorrow).inMinutes,
+                      'status': item.status.name,
+                      'alarm': item.isAlarm,
+                    },
+                ],
+              }),
+            );
+          }
+          expect(results, isNotEmpty);
+          await File(
+            'build/mlstudy/replayed.jsonl',
+          ).writeAsString(results.join('\n'));
+        },
+        timeout: const Timeout(Duration(minutes: 4)),
+      );
     }
 
     for (final (phrase, hour) in [
@@ -819,7 +918,7 @@ void main() {
         );
         await settings.setEnabled(pack, false);
         expect(
-          container.read(settingsProvider).requireValue.activeWhisperPath,
+          container.read(settingsProvider).requireValue.activeModelPath,
           'whisper.bin',
         );
         await settings.setEnabled(pack, true);
@@ -1325,6 +1424,47 @@ void main() {
       expect(settings.whisperModelPath, 'whisper.bin');
       expect(settings.vadModelPath, 'silero_vad.onnx');
       expect(settings.vadEnabled, isTrue);
+    },
+  );
+
+  testWidgets(
+    'select and download IndicConformer, restore Whisper and keep both paths',
+    (tester) async {
+      messenger.setMockMethodCallHandler(models, (call) async {
+        expect(call.method, 'download');
+        expect(call.arguments, 'indicConformer');
+        return 'indic.onnx';
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MurmurApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('IndicConformer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Speech language'), findsNothing);
+      final download = find.text('Download · 138 MB');
+      await tester.ensureVisible(download);
+      await tester.pumpAndSettle();
+      await tester.tap(download);
+      await tester.pumpAndSettle();
+      container.invalidate(settingsProvider);
+      await tester.pumpAndSettle();
+      final chosen = container.read(settingsProvider).requireValue;
+      expect(chosen.engine, SpeechEngine.indicConformer);
+      expect(chosen.activeModelPath, 'indic.onnx');
+      await tester.drag(find.byType(ListView), const Offset(0, 650));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Whisper models'));
+      await tester.pumpAndSettle();
+      final back = container.read(settingsProvider).requireValue;
+      expect(back.activeModelPath, 'whisper.bin');
+      expect(back.indicPath, 'indic.onnx');
+      expect(audio.stops, 0);
     },
   );
 

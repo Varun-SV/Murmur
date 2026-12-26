@@ -7,6 +7,7 @@ import 'package:murmur/core/result.dart';
 
 enum ModelType {
   whisper('Whisper', '60 MB'),
+  indicConformer('IndicConformer', '138 MB'),
   hinglish('Hinglish', '60 MB', 'hi-en'),
   manglish('Manglish', '190 MB', 'ml-en'),
   whisperHindi('Hindi Whisper', '190 MB', 'hi'),

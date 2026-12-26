@@ -13,6 +13,8 @@ class AppSettings {
     this.vadEnabled = false,
     this.vadThreshold = 0.5,
     this.whisperModelPath = '',
+    this.engine = SpeechEngine.whisper,
+    this.indicPath = '',
     this.speechLanguage = 'auto',
     this.languagePackPaths = const {},
     this.enabledPacks = const {},
@@ -31,6 +33,12 @@ class AppSettings {
   final bool vadEnabled;
   final double vadThreshold;
   final String whisperModelPath;
+  final SpeechEngine engine;
+  final String indicPath;
+  bool get useIndic => engine == SpeechEngine.indicConformer;
+  ModelType get activeModel =>
+      useIndic ? ModelType.indicConformer : activeWhisper;
+  String get activeModelPath => path(activeModel);
   final String speechLanguage;
   final Map<ModelType, String> languagePackPaths;
   final Set<ModelType> enabledPacks;
@@ -43,7 +51,6 @@ class AppSettings {
     return pack != null && enabled(pack) ? pack : ModelType.whisper;
   }
 
-  String get activeWhisperPath => path(activeWhisper);
   final String vadModelPath;
   final bool speakerEncoderEnabled;
   final String speakerModelPath;
@@ -57,6 +64,7 @@ class AppSettings {
 
   String path(ModelType model) => switch (model) {
     ModelType.whisper => whisperModelPath,
+    ModelType.indicConformer => indicPath,
     ModelType.hinglish ||
     ModelType.manglish ||
     ModelType.whisperHindi ||
@@ -67,6 +75,7 @@ class AppSettings {
   };
   bool enabled(ModelType model) => switch (model) {
     ModelType.whisper => true,
+    ModelType.indicConformer => useIndic,
     ModelType.hinglish ||
     ModelType.manglish ||
     ModelType.whisperHindi ||
@@ -82,6 +91,7 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
   late SharedPreferences _prefs;
   static const _paths = {
     ModelType.whisper: 'model_path',
+    ModelType.indicConformer: 'indic_conformer_path',
     ModelType.hinglish: 'hinglish_path',
     ModelType.manglish: 'manglish_path',
     ModelType.whisperHindi: 'whisper_hi_path',
@@ -110,6 +120,11 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     vadEnabled: _prefs.getBool('vad_enabled') ?? false,
     vadThreshold: _prefs.getDouble('vad_threshold')?.clamp(0.1, 0.9) ?? 0.5,
     whisperModelPath: _prefs.getString('model_path') ?? '',
+    engine:
+        _prefs.getString('speech_engine') == SpeechEngine.indicConformer.name
+            ? SpeechEngine.indicConformer
+            : SpeechEngine.whisper,
+    indicPath: _prefs.getString('indic_conformer_path') ?? '',
     speechLanguage: _readLanguage(),
     languagePackPaths: {
       for (final type in ModelType.values)
@@ -145,6 +160,11 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
   Future<void> setSpeechLanguage(String code) async {
     if (!speechLanguages.containsKey(code)) return;
     await _prefs.setString('speech_language', code);
+    state = AsyncData(_read());
+  }
+
+  Future<void> setEngine(SpeechEngine engine) async {
+    await _prefs.setString('speech_engine', engine.name);
     state = AsyncData(_read());
   }
 
@@ -244,7 +264,7 @@ class ModelTransferNotifier extends Notifier<ModelTransfer?> {
     final models = [
       model,
       if (download &&
-          model == ModelType.whisper &&
+          (model == ModelType.whisper || model == ModelType.indicConformer) &&
           includeVad &&
           ref.read(settingsProvider).requireValue.vadModelPath.isEmpty)
         ModelType.vad,
@@ -263,7 +283,7 @@ class ModelTransferNotifier extends Notifier<ModelTransfer?> {
         switch (result) {
           case Err(:final message):
             if (type != model) {
-              return 'Whisper is ready. Retry Silero VAD in Settings. $message';
+              return '${model.label} is ready. Retry Silero VAD in Settings. $message';
             }
             return message;
           case Ok(:final value):
@@ -273,7 +293,7 @@ class ModelTransferNotifier extends Notifier<ModelTransfer?> {
         }
       }
       return models.length > 1
-          ? 'Whisper and Silero VAD are ready.'
+          ? '${model.label} and Silero VAD are ready.'
           : '${model.label} installed.';
     } catch (error) {
       return 'Could not save this model. Please try again.';

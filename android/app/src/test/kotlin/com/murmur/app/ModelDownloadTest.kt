@@ -23,7 +23,7 @@ class ModelDownloadTest {
 
     @Test fun gemmaUsesPinnedPublicMirrorWithOriginalBundleDigest() {
         val catalog = ModelDownload.catalog
-        assertEquals(setOf("whisper", "whisperHindi", "whisperMalayalam", "hinglish", "manglish", "vad", "speaker", "gemma"), catalog.keys)
+        assertEquals(setOf("whisper", "whisperHindi", "whisperMalayalam", "hinglish", "manglish", "vad", "speaker", "gemma", "indicConformer"), catalog.keys)
         for (asset in catalog.values) {
             assertTrue(asset.url.startsWith("https://"))
             assertTrue(asset.sha256.matches(Regex("[0-9a-f]{64}")))
@@ -48,6 +48,13 @@ class ModelDownloadTest {
         assertEquals(root + "ggml-manglish-small-q5_1.bin", ml.url)
         assertEquals(190085487L, ml.bytes)
         assertEquals("ad3a42870fdb15d83bb568f4cd1ac5076ce0d815e9ee492948586f7e09765baf", ml.sha256)
+    }
+
+    @Test fun indicConformerMatchesBundledMalayalamVocabulary() {
+        val asset = ModelDownload.catalog.getValue("indicConformer")
+        assertTrue(asset.url.endsWith("394e2c20b57eb0db12839ecff00f904a55ea9f47/model.int8.onnx?download=true"))
+        assertEquals(137563723L, asset.bytes)
+        assertEquals("357382eb9ad4ef45c9269042af953e627ec9ca66a396cad1a2f4ed8562c012a1", asset.sha256)
     }
 
     @Test fun languageModelsArePinnedAndSeparateFromBase() {

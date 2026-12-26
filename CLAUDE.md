@@ -1,6 +1,6 @@
 # CLAUDE.md — Murmur
 
-Murmur is an always-on ambient reminder engine for Android (iOS later). It keeps a 30-second rolling audio buffer, transcribes speech fully on-device using Whisper, and silently extracts actionable reminders from conversations using rule-based NLP + an optional on-device LLM. No audio ever leaves the device.
+Murmur is an always-on ambient reminder engine for Android (iOS later). It keeps a 30-second rolling audio buffer, transcribes speech fully on-device using Whisper or IndicConformer, and silently extracts actionable reminders from conversations using rule-based NLP + an optional on-device LLM. No audio ever leaves the device.
 
 ---
 
@@ -24,7 +24,7 @@ Mic (AudioRecord)
   → RingBuffer (30s, RAM only)
   → [pause, long phrase or 30s fallback] → VAD check (manual bypass)
       ├─ silent  → discard, loop
-      └─ speech  → Whisper (Dart Isolate)
+      └─ speech  → Whisper or Malayalam IndicConformer (Dart Isolate)
                      → transcript + language code
                      → SpeakerEncoder (ONNX, Isolate)
                          → speaker_id via cosine clustering
@@ -36,7 +36,7 @@ Mic (AudioRecord)
                                           → SchedulerService or immediate local notification
 ```
 
-One Dart isolate is reused for Whisper, Silero and SpeakerEncoder. LlmExtractor calls a separate Android worker thread that owns MediaPipe.
+One Dart isolate is reused for the selected recognizer, Silero and SpeakerEncoder. IndicConformer uses one ONNX thread and a fixed Malayalam vocabulary. These suggestions require review. LlmExtractor calls a separate Android worker thread that owns MediaPipe.
 
 ---
 
@@ -142,8 +142,9 @@ The platform ↔ Dart boundary is owned by the platform channel implementations 
 ```
 MethodChannel: "com.murmur.audio/capture"
 
-  start()   → "ok" on Android, null on iOS.       Starts AudioRecord + foreground service
+  start(model label, optional) → "ok" on Android, null on iOS.       Starts AudioRecord + foreground service
   stop()    → "ok" on Android, null on iOS.       Stops capture + releases mic
+  battery() → current or last completed Android session summary, or null
   status()  → String     "recording" | "idle"
 
 EventChannel: "com.murmur.audio/pcm_stream"
@@ -311,7 +312,7 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 cd android && ./gradlew :app:testDebugUnitTest
 ```
 
-Tap **Download models** before starting, or use **Import Whisper** with a local file.
+Tap **Download models** before starting, or import a local speech model. Select Whisper or IndicConformer in Settings. The Android service monitors whole-phone battery changes during listening and saves just the last completed summary.
 The Android Internet permission is for user-initiated model downloads only.
 ModelDownload.kt pins GitHub and Hugging Face files by URL, length and SHA-256.
 Keep those assets available across future releases. All model downloads are anonymous.

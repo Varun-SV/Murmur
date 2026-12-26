@@ -6,6 +6,7 @@ import 'package:murmur/core/stt/speech_languages.dart';
 import 'package:murmur/features/listening_panel.dart';
 import 'package:murmur/features/settings/settings_provider.dart';
 import 'package:murmur/features/settings/plan_settings.dart';
+import 'package:murmur/features/settings/battery_screen.dart';
 import 'package:murmur/features/settings/speech_language_picker.dart';
 import 'package:murmur/services/model_manager.dart';
 import 'package:murmur/services/pipeline_orchestrator.dart';
@@ -59,30 +60,76 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.translate_rounded),
-                    title: const Text('Speech language'),
-                    subtitle: Text(speechLanguages[value.speechLanguage]!),
+                    leading: const Icon(Icons.battery_charging_full_rounded),
+                    title: const Text('Battery monitor'),
                     trailing: const Icon(Icons.chevron_right),
-                    enabled: enabled,
-                    onTap: () => chooseSpeechLanguage(context, ref),
+                    onTap:
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => const BatteryScreen(),
+                          ),
+                        ),
                   ),
-                  const Text(
-                    'Use Hinglish or Manglish with its matching model to mix English into a sentence. Use Mixed with Base and both bilingual models to switch between all three languages.',
+                  const SizedBox(height: 12),
+                  Text('Speech model', style: text.titleMedium),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final engine in SpeechEngine.values)
+                        ChoiceChip(
+                          label: Text(
+                            engine == SpeechEngine.whisper
+                                ? 'Whisper models'
+                                : 'IndicConformer',
+                          ),
+                          selected: value.engine == engine,
+                          onSelected:
+                              enabled
+                                  ? (selected) {
+                                    if (selected) {
+                                      ref
+                                          .read(settingsProvider.notifier)
+                                          .setEngine(engine);
+                                    }
+                                  }
+                                  : null,
+                        ),
+                    ],
                   ),
-                  for (final pack in ModelType.values.where(
-                    (m) =>
-                        m.language != null &&
-                        (value.speechLanguage == 'mixed' ||
-                            m == value.languagePack),
-                  ))
-                    _ModelTile(
-                      model: pack,
-                      settings: value,
+                  if (!value.useIndic) ...[
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.translate_rounded),
+                      title: const Text('Speech language'),
+                      subtitle: Text(speechLanguages[value.speechLanguage]!),
+                      trailing: const Icon(Icons.chevron_right),
                       enabled: enabled,
-                      transfer: transfer?.model == pack ? transfer : null,
+                      onTap: () => chooseSpeechLanguage(context, ref),
                     ),
+                    const Text(
+                      'Use Hinglish or Manglish with its matching model to mix English into a sentence. Use Mixed with Base and both bilingual models to switch between all three languages.',
+                    ),
+                    for (final pack in ModelType.values.where(
+                      (m) =>
+                          m.language != null &&
+                          (value.speechLanguage == 'mixed' ||
+                              m == value.languagePack),
+                    ))
+                      _ModelTile(
+                        model: pack,
+                        settings: value,
+                        enabled: enabled,
+                        transfer: transfer?.model == pack ? transfer : null,
+                      ),
+                  ],
                   for (final model in ModelType.values.where(
-                    (m) => m.language == null,
+                    (m) =>
+                        m.language == null &&
+                        m !=
+                            (value.useIndic
+                                ? ModelType.whisper
+                                : ModelType.indicConformer),
                   )) ...[
                     if (model == ModelType.vad)
                       Padding(
@@ -132,6 +179,8 @@ class _ModelTile extends ConsumerWidget {
     final path = settings.path(model);
     final title = model.label;
     final description = switch (model) {
+      ModelType.indicConformer =>
+        'Malayalam · മലയാളം. Uses one CPU thread and writes English sounds in Malayalam script. Mixed speech is experimental. Check Needs review before scheduling. Works without Whisper.',
       ModelType.whisper =>
         'Compact multilingual Base for Mixed and Auto-detect. Redownload replaces the installed Base with the 60 MB version. You can import the full model instead.',
       ModelType.hinglish =>
@@ -142,7 +191,7 @@ class _ModelTile extends ConsumerWidget {
         'For Hindi, Mixed and Auto-detect. Switch off to use Base.',
       ModelType.whisperMalayalam =>
         'For Malayalam, Mixed and Auto-detect. Uses more memory and may take longer. Switch off to use Base.',
-      ModelType.vad => 'Skip silent audio before running Whisper.',
+      ModelType.vad => 'Skip silent audio before running the speech model.',
       ModelType.speaker =>
         'Label speakers with ECAPA-TDNN. Labels reset when you stop listening.',
       ModelType.gemma =>
@@ -166,7 +215,8 @@ class _ModelTile extends ConsumerWidget {
                     ),
                   ),
                 ),
-                if (model != ModelType.whisper)
+                if (model != ModelType.whisper &&
+                    model != ModelType.indicConformer)
                   Switch(
                     value: settings.enabled(model),
                     onChanged:
@@ -180,7 +230,7 @@ class _ModelTile extends ConsumerWidget {
             ),
             const SizedBox(height: 4),
             Text(description, style: text.bodyMedium),
-            if (model == settings.activeWhisper && path.isNotEmpty)
+            if (model == settings.activeModel && path.isNotEmpty)
               Text(
                 'Active speech model',
                 style: text.labelMedium?.copyWith(
@@ -244,11 +294,14 @@ class _ModelTile extends ConsumerWidget {
                             : null,
                     label: Text(path.isEmpty ? 'Import' : 'Replace'),
                   ),
-                  TextButton(
-                    onPressed:
-                        enabled ? () => _edit(context, ref, title, path) : null,
-                    child: const Text('Set path'),
-                  ),
+                  if (model != ModelType.indicConformer)
+                    TextButton(
+                      onPressed:
+                          enabled
+                              ? () => _edit(context, ref, title, path)
+                              : null,
+                      child: const Text('Set path'),
+                    ),
                   if (model == ModelType.gemma)
                     TextButton.icon(
                       onPressed: () async {
